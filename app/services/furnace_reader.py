@@ -78,6 +78,16 @@ class FurnaceReader:
             return 650.0 if elapsed >= 30 else 400.0
         return self._read_register_scaled(self.config.register_sv, label="SV")
 
+    def read_temperatures(self) -> tuple[float | None, float | None]:
+        if self.test_mode:
+            return self.read_pv(), self.read_sv()
+        if self.config.register_sv == self.config.register_pv + 1:
+            registers = self._read_register_block(self.config.register_pv, 2)
+            if registers and len(registers) >= 2:
+                scale = self.config.scale_factor
+                return float(registers[0]) * scale, float(registers[1]) * scale
+        return self.read_pv(), self.read_sv()
+
     @property
     def connected(self) -> bool:
         if self.test_mode:
@@ -123,11 +133,17 @@ class FurnaceReader:
         return self.connect()
 
     def _read_register(self, register: int) -> int | None:
+        registers = self._read_register_block(register, 1)
+        if not registers:
+            return None
+        return int(registers[0])
+
+    def _read_register_block(self, register: int, count: int) -> list[int] | None:
         if self._client is None:
             return None
 
         try:
-            response = self._read_holding_register(register)
+            response = self._read_holding_registers(register, count)
         except Exception:
             self.logger.warning(
                 "Ошибка чтения Modbus регистра %s у устройства %s",
@@ -152,16 +168,16 @@ class FurnaceReader:
             self.logger.warning("Нет данных регистра в ответе для регистра %s", register)
             return None
 
-        return int(registers[0])
+        return [int(value) for value in registers]
 
-    def _read_holding_register(self, register: int):
+    def _read_holding_registers(self, register: int, count: int):
         if self._client is None:
             return None
 
         device_arg = self._resolve_device_id_arg_name()
         kwargs = {
             "address": register,
-            "count": 1,
+            "count": count,
         }
         if device_arg is not None:
             kwargs[device_arg] = self.config.slave_id
