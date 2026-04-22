@@ -401,6 +401,45 @@ class ThemeManager:
             ],
         )
         style.configure(
+            "Card.TRadiobutton",
+            background=palette.card_bg,
+            foreground=palette.text,
+            font=("Segoe UI", size(11)),
+            indicatorcolor=palette.input_bg,
+            indicatorbackground=palette.input_bg,
+            focuscolor=palette.card_bg,
+            lightcolor=palette.card_bg,
+            darkcolor=palette.card_bg,
+            bordercolor=palette.border,
+        )
+        style.map(
+            "Card.TRadiobutton",
+            background=[
+                ("active", palette.card_bg),
+                ("selected", palette.card_bg),
+                ("disabled", palette.card_bg),
+            ],
+            foreground=[
+                ("disabled", palette.disabled),
+                ("active", palette.text),
+                ("selected", palette.text),
+            ],
+            indicatorcolor=[
+                ("selected", palette.accent),
+                ("disabled", palette.disabled),
+                ("!selected", palette.input_bg),
+            ],
+            indicatorbackground=[
+                ("selected", palette.accent),
+                ("disabled", palette.disabled),
+                ("!selected", palette.input_bg),
+            ],
+            focuscolor=[
+                ("focus", palette.card_bg),
+                ("!focus", palette.card_bg),
+            ],
+        )
+        style.configure(
             "TEntry",
             fieldbackground=palette.input_bg,
             foreground=palette.text,

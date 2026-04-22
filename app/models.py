@@ -68,7 +68,9 @@ class ApplicationConfig:
     test_mode_scope: str = "all"
     autosave_settings: bool = False
     enable_file_logging: bool = False
+    log_device_raw_data: bool = False
     theme: str = "dark"
+    time_format: str = "absolute"
     start_maximized: bool = False
     fullscreen: bool = False
     font_scale: float = 1.0
@@ -80,6 +82,18 @@ class ApplicationConfig:
     plot_y_headroom: float = 50.0
     plot_x_tick_seconds: float = 600.0
     plot_y_tick_step: float = 50.0
+    # Настройки фильтрации данных
+    filter_anti_spam_enabled: bool = True
+    filter_anti_spam_window_sec: float = 0.5
+    filter_anti_glitch_enabled: bool = True
+    filter_anti_glitch_threshold: float = 10.0
+    filter_step_enabled: bool = False
+    filter_step_interval_sec: float = 1.0
+    # Настройки шага записи для разных осей
+    step_mode: str = "free"  # "free", "fixed", "custom"
+    step_mass_interval_sec: float = 1.0
+    step_furnace_pv_interval_sec: float = 1.0
+    step_furnace_sv_interval_sec: float = 1.0
 
 
 @dataclass(slots=True)

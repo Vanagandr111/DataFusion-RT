@@ -41,25 +41,44 @@ def ensure_autosave_session_path(app) -> Path:
 
 
 def build_table_export_frame(app) -> pd.DataFrame:
-    visible_columns = [
-        key for key in app.table_column_order if bool(app.table_column_vars[key].get())
-    ]
+    """Строит DataFrame для экспорта с учетом формата времени и фильтрации."""
+    from app.services.plot_series_helpers import format_timestamp, coerce_timestamp
+
+    # Получаем формат времени
+    time_format = getattr(app.config_data.app, "time_format", "absolute")
+    start_time = app._session_started_at if hasattr(app, "_session_started_at") else None
+
+    # Применяем фильтр к записям
+    records = app.measurement_records
+    if hasattr(app, "data_filter"):
+        # Проверяем, включены ли фильтры
+        if (app.data_filter.anti_spam_enabled or
+            app.data_filter.anti_glitch_enabled or
+            app.data_filter.step_filter_enabled):
+            records = app.data_filter.filter_records(records)
+            app.logger.info(f"Фильтрация при экспорте: {len(app.measurement_records)} → {len(records)} записей")
+
+    # Отладочный вывод
+    app.logger.info(f"build_table_export_frame: time_format={time_format}, start_time={start_time}, records_count={len(records)}")
+
     rows: list[dict[str, object]] = []
-    for row_index, item_id in enumerate(app.measurements_table.get_children(), start=1):
-        values = app.measurements_table.item(item_id, "values")
-        row_map = dict(zip(app.table_column_order, values))
-        normalized: dict[str, object] = {"№": row_index}
-        for key in visible_columns:
-            header = next(
-                (
-                    label
-                    for column_key, label, _width, _anchor in app.TABLE_COLUMN_SPECS
-                    if column_key == key
-                ),
-                key,
-            )
-            normalized[header] = row_map.get(key, "")
-        rows.append(normalized)
+    for row_index, record in enumerate(records, start=1):
+        # Форматируем время в зависимости от настройки
+        if time_format == "relative" and start_time:
+            time_str = format_timestamp(record.timestamp, start_time, time_format)
+        else:
+            # Для absolute тоже используем format_timestamp для единообразия
+            time_str = format_timestamp(record.timestamp, start_time, "absolute")
+
+        row = {
+            "№": row_index,
+            "Время": time_str,
+            "Масса, г": record.mass if record.mass is not None else "",
+            "Камера PV, °C": record.furnace_pv if record.furnace_pv is not None else "",
+            "Термопара SV, °C": record.furnace_sv if record.furnace_sv is not None else "",
+        }
+        rows.append(row)
+
     return pd.DataFrame(rows)
 
 
@@ -204,6 +223,15 @@ def load_session(app, filepath: Path) -> bool:
                 app.plotter.toggle_stage_analysis()
             for series_key, visible in plot_state.get("series_visibility", {}).items():
                 app.plotter.set_series_visible(series_key, visible)
+
+        # Автоматически переключаем в режим "от старта" при загрузке сессии
+        if app.config_data.app.time_format != "relative":
+            app.config_data.app.time_format = "relative"
+            app.export_service.time_format = "relative"
+            if not app.plotter.relative_time_axis_enabled:
+                app.plotter.toggle_time_axis_mode()
+            app._update_time_format_button()
+            app._refresh_table_timestamps()
 
         app._set_status(f"Сессия загружена: {filepath.name} ({len(records_data)} записей)", logging.INFO)
         messagebox.showinfo("Загрузка сессии", f"Сессия загружена: {len(records_data)} записей", parent=app)

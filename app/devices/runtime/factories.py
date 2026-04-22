@@ -18,6 +18,7 @@ def create_scale_reader(
         config.scale,
         test_mode=_scale_test_mode_enabled(config),
         logger=logger.getChild("scale"),
+        log_raw_data=config.app.log_device_raw_data,
     )
 
 
@@ -32,11 +33,13 @@ def create_furnace_reader(
             config.furnace,
             test_mode=_furnace_test_mode_enabled(config),
             logger=logger.getChild("furnace"),
+            log_raw_data=config.app.log_device_raw_data,
         )
     return FurnaceReader(
         config.furnace,
         test_mode=_furnace_test_mode_enabled(config),
         logger=logger.getChild("furnace"),
+        log_raw_data=config.app.log_device_raw_data,
     )
 
 

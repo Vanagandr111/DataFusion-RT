@@ -26,6 +26,8 @@ from app.services.noise_filter import (
 from app.services.plot_series_helpers import (
     append_series_sample,
     coerce_timestamp,
+    detect_dtg_peaks,
+    dtg_trend_values,
     first_finite,
     first_finite_index,
     last_finite,
@@ -103,6 +105,12 @@ class LivePlotter:
         self._heating_profile_result = HeatingProfileResult([], [], "temperature", ())
         self._display_max_points = max_points
         self._noise_reduction = NoiseReductionConfig()
+
+        # Буферизация для плавной отрисовки
+        self._render_buffer_enabled = True
+        self._render_buffer_delay_ms = 150
+        self._render_pending = False
+        self._last_render_time = 0.0
 
         self.timestamps: list[datetime] = []
         self.mass_timestamps: list[datetime] = []
@@ -327,17 +335,42 @@ class LivePlotter:
 
     def calculation_summary(self) -> dict[str, str]:
         markers = self._marker_metrics()
+        dtg_summary = self._dtg_summary()
         return {
             "delta_mass": markers.get("delta_mass", "--"),
             "delta_mass_percent": markers.get("delta_mass_percent", "--"),
             "delta_temperature": markers.get("delta_temperature", "--"),
             "delta_time": markers.get("delta_time", "--"),
             "max_dtg": self._dtg_extreme(),
+            "mean_dtg": dtg_summary["mean_dtg"],
+            "main_peak_dtg": dtg_summary["main_peak_dtg"],
+            "dtg_peak_count": dtg_summary["dtg_peak_count"],
+            "dtg_peak_list": dtg_summary["dtg_peak_list"],
             "stage_range": self._stage_window(),
         }
 
     def furnace_summary(self) -> dict[str, str]:
-        return summarize_furnace_profile(self._get_heating_profile())
+        result = self._get_heating_profile()
+        summary = summarize_furnace_profile(result)
+        if not result.has_data or not result.timestamps:
+            return summary
+        start_index = result.start_index if result.start_index is not None else 0
+        peak_index = result.peak_index if result.peak_index is not None else len(result.timestamps) - 1
+        stable_index = result.stable_index
+        cooldown_index = result.cooldown_index
+        summary["heat_start"] = self._format_summary_timestamp(result.timestamps[start_index])
+        summary["peak_time"] = self._format_summary_timestamp(result.timestamps[peak_index])
+        summary["cooldown_start"] = (
+            self._format_summary_timestamp(result.timestamps[cooldown_index])
+            if cooldown_index is not None
+            else "идёт анализ"
+        )
+        summary["stable_time"] = (
+            self._format_summary_timestamp(result.timestamps[stable_index])
+            if stable_index is not None
+            else "идёт анализ"
+        )
+        return summary
 
     def set_noise_reduction(self, config: NoiseReductionConfig) -> None:
         self._noise_reduction = config
@@ -427,7 +460,30 @@ class LivePlotter:
             self._heating_profile_dirty = True
         if not render:
             return
-        self._render_current_view()
+
+        # Буферизованная отрисовка для плавности
+        if self._render_buffer_enabled and not self._display_paused:
+            current_time = time.time()
+            time_since_last_render = (current_time - self._last_render_time) * 1000
+
+            if time_since_last_render < self._render_buffer_delay_ms:
+                # Запланировать отрисовку через задержку
+                if not self._render_pending:
+                    self._render_pending = True
+                    remaining_delay = max(1, int(self._render_buffer_delay_ms - time_since_last_render))
+                    self.canvas.get_tk_widget().after(remaining_delay, self._execute_buffered_render)
+            else:
+                # Достаточно времени прошло, рисуем сразу
+                self._execute_buffered_render()
+        else:
+            self._render_current_view()
+
+    def _execute_buffered_render(self) -> None:
+        """Выполняет отложенную отрисовку графика."""
+        self._render_pending = False
+        self._last_render_time = time.time()
+        if not self._display_paused:
+            self._render_current_view()
 
     def extend(self, records: list[MeasurementRecord]) -> None:
         if not records:
@@ -526,9 +582,9 @@ class LivePlotter:
         self._viewport_locked = False
         self._saved_xlim = None
         self._saved_ylim_by_role.clear()
+        self._sticky_y_limits.clear()
         for axis in self.axes:
             axis.relim()
-            axis.autoscale_view()
         self._apply_scale_limits()
         if draw:
             self.canvas.draw_idle()
@@ -705,12 +761,95 @@ class LivePlotter:
         self.axes = [axis]
         self.ax_main = axis
         self._set_axis_role(axis, "dtg")
-        values = self._dtg_values(list(self.mass_timestamps), self.mass_series_values())
+        raw_mass_values = self._filtered_values(list(self.masses), series_key="mass")
+        raw_values = self._dtg_values(list(self.mass_timestamps), raw_mass_values, smooth=False)
+        trend_values = dtg_trend_values(raw_values, window=5) if self._smooth_enabled else raw_values
+        dtg_analysis = detect_dtg_peaks(list(self.mass_timestamps), raw_values)
+
         self._style_axis(axis, ylabel=f"DTG ({self._dtg_unit()})", color=self._plot_theme.mass_label)
         axis.set_xlabel(self._time_axis_label(), color=self._plot_theme.x_label, fontsize=self._label_size)
         handles = []
         if self.is_series_visible("mass"):
-            handles.append(self._draw_series(axis, list(self.mass_timestamps), values, "mass", self._legend_label("DTG", values, self._dtg_unit())))
+            raw_handle = axis.plot(
+                list(self.mass_timestamps),
+                raw_values,
+                color=self._series_style("mass")["color"],
+                linewidth=1.15,
+                alpha=0.42,
+                linestyle="-",
+                label=f"Исходные данные DTG, {self._dtg_unit()}",
+            )[0]
+            setattr(raw_handle, "_df_ignore_scale", False)
+            handles.append(raw_handle)
+            if self._smooth_enabled:
+                trend_handle = axis.plot(
+                    list(self.mass_timestamps),
+                    trend_values,
+                    color="#0F766E",
+                    linewidth=2.2,
+                    alpha=0.96,
+                    linestyle="-",
+                    label="DTG тренд (сглаживание 5 т.)",
+                )[0]
+                setattr(trend_handle, "_df_ignore_scale", False)
+                handles.append(trend_handle)
+            peaks = list(dtg_analysis["peaks"])
+            main_peak = dtg_analysis["main_peak"]
+            total_span_seconds = 0.0
+            if len(self.mass_timestamps) >= 2:
+                total_span_seconds = max(
+                    1.0,
+                    (self.mass_timestamps[-1] - self.mass_timestamps[0]).total_seconds(),
+                )
+            if peaks:
+                peak_times = [peak["timestamp"] for peak in peaks]
+                peak_values = [float(peak["value"]) for peak in peaks]
+                scatter = axis.scatter(
+                    peak_times,
+                    peak_values,
+                    color="#C2410C",
+                    edgecolors="#FFFFFF",
+                    linewidths=0.6,
+                    s=42,
+                    zorder=5,
+                    label=f"Значимые пики DTG: {len(peaks)}",
+                )
+                handles.append(scatter)
+                for peak in peaks:
+                    if total_span_seconds > 0 and self.mass_timestamps:
+                        peak_ratio = (
+                            peak["timestamp"] - self.mass_timestamps[0]
+                        ).total_seconds() / total_span_seconds
+                    else:
+                        peak_ratio = 0.0
+                    right_side = peak_ratio >= 0.8
+                    axis.annotate(
+                        f"{float(peak['value']):.3f} {self._dtg_unit()}",
+                        xy=(peak["timestamp"], float(peak["value"])),
+                        xytext=(-12, -16) if right_side else (10, -16),
+                        textcoords="offset points",
+                        ha="right" if right_side else "left",
+                        fontsize=max(9, self._tick_size),
+                        color=self._plot_theme.legend_text,
+                        bbox={
+                            "boxstyle": "round,pad=0.15",
+                            "fc": self._plot_theme.legend_bg,
+                            "ec": self._plot_theme.legend_edge,
+                            "alpha": 0.92,
+                        },
+                    )
+            if main_peak is not None:
+                main_marker = axis.scatter(
+                    [main_peak["timestamp"]],
+                    [float(main_peak["value"])],
+                    color="#7C2D12",
+                    edgecolors="#F8FAFC",
+                    linewidths=1.2,
+                    s=96,
+                    zorder=6,
+                    label=f"Главный пик DTG: {float(main_peak['value']):.3f} {self._dtg_unit()}",
+                )
+                handles.append(main_marker)
         axis.axhline(0.0, color=self._plot_theme.spine, linewidth=1.0, linestyle="--")
         self._style_time_axis(axis)
         self._style_legend(axis, handles)
@@ -776,7 +915,16 @@ class LivePlotter:
     def _style_legend(self, axis, handles) -> None:
         if not handles:
             return
-        legend = axis.legend(handles=handles, loc="upper left", facecolor=self._plot_theme.legend_bg, edgecolor=self._plot_theme.legend_edge, framealpha=0.95)
+        legend = axis.legend(
+            handles=handles,
+            loc="upper left",
+            facecolor=self._plot_theme.legend_bg,
+            edgecolor=self._plot_theme.legend_edge,
+            framealpha=0.95,
+            fontsize=max(10, self._tick_size),
+            labelspacing=0.45,
+            handlelength=1.6,
+        )
         for text in legend.get_texts():
             text.set_color(self._plot_theme.legend_text)
 
@@ -1001,11 +1149,10 @@ class LivePlotter:
         return None
 
     def _dtg_extreme(self) -> str:
-        dtg = self._dtg_values(list(self.mass_timestamps), self.mass_series_values())
-        finite = [value for value in dtg if not math.isnan(value)]
-        if not finite:
+        main_peak = self._dtg_analysis().get("main_peak")
+        if main_peak is None:
             return "--"
-        peak = max(finite, key=lambda item: abs(item))
+        peak = float(main_peak["value"])
         return f"{peak:.4f} {self._dtg_unit()}"
 
     def _stage_bounds(self) -> tuple[datetime, datetime] | None:
@@ -1031,7 +1178,7 @@ class LivePlotter:
         if bounds is None:
             return "--"
         start, end = bounds
-        return f"{start.strftime('%H:%M:%S')} - {end.strftime('%H:%M:%S')}"
+        return self._format_summary_range(start, end)
 
     def _first_finite(self, values: list[float]) -> float | None:
         return first_finite(values)
@@ -1091,12 +1238,25 @@ class LivePlotter:
         ymin = min(finite_values)
         ymax = max(finite_values)
         headroom = self._y_headroom
-        if ymin == ymax:
+
+        # Для температурных осей округляем до ближайших 50 вверх
+        if role == "temp":
+            # Округляем ymax до ближайших 50 вверх
+            ymax_rounded = math.ceil(ymax / 50.0) * 50.0
+            # Добавляем небольшой буфер (5%) чтобы избежать скачков при малых изменениях
+            buffer = ymax_rounded * 0.05
+            ymax = ymax_rounded
+            ymin = min(ymin - max(0.0, headroom * 0.05), 0.0)
+        elif role == "dtg" and ymin != ymax:
+            ymin -= max(0.0, headroom * 0.06)
+            ymax += max(0.18, headroom * 0.35)
+        elif ymin == ymax:
             ymin -= max(1.0, headroom * 0.2)
             ymax += max(1.0, headroom)
         else:
             ymin -= max(0.0, headroom * 0.05)
             ymax += headroom
+
         ymin, ymax = self._stabilize_y_limits(role, ymin, ymax)
         axis.set_ylim(ymin, ymax)
 
@@ -1156,10 +1316,65 @@ class LivePlotter:
             smooth=self._smooth_enabled,
         )
 
-    def _dtg_values(self, timestamps: list[datetime], values: list[float]) -> list[float]:
+    def _dtg_values(self, timestamps: list[datetime], values: list[float], *, smooth: bool | None = None) -> list[float]:
         return build_dtg_values(
-            timestamps, values, smooth=self._smooth_enabled
+            timestamps, values, smooth=self._smooth_enabled if smooth is None else smooth
         )
+
+    def _dtg_analysis(self) -> dict[str, object]:
+        return detect_dtg_peaks(
+            list(self.mass_timestamps),
+            self._dtg_values(
+                list(self.mass_timestamps),
+                self._filtered_values(list(self.masses), series_key="mass"),
+                smooth=False,
+            ),
+        )
+
+    def _dtg_summary(self) -> dict[str, str]:
+        analysis = self._dtg_analysis()
+        mean_value = analysis.get("mean")
+        main_peak = analysis.get("main_peak")
+        peaks = analysis.get("peaks", [])
+        if mean_value is None:
+            mean_text = "--"
+        else:
+            mean_text = f"{float(mean_value):.4f} {self._dtg_unit()}"
+        if main_peak is None:
+            main_peak_text = "--"
+        else:
+            main_peak_text = (
+                f"{float(main_peak['value']):.4f} {self._dtg_unit()} "
+                f"({self._format_summary_timestamp(main_peak['timestamp'])})"
+            )
+        peak_lines = []
+        for index, peak in enumerate(peaks, start=1):
+            peak_lines.append(
+                f"{index}. {float(peak['value']):.4f} {self._dtg_unit()} "
+                f"в {self._format_summary_timestamp(peak['timestamp'])}"
+            )
+        return {
+            "mean_dtg": mean_text,
+            "main_peak_dtg": main_peak_text,
+            "dtg_peak_count": str(len(peaks)),
+            "dtg_peak_list": "\n".join(peak_lines) if peak_lines else "идёт анализ",
+        }
+
+    def _format_summary_timestamp(self, raw_timestamp: datetime | str | None) -> str:
+        current = self._coerce_datetime(raw_timestamp)
+        if current is None:
+            return "--"
+        if self._relative_time_axis and self.timestamps:
+            base = self._coerce_datetime(self.timestamps[0])
+            if base is not None:
+                delta = max(0, int(round((current - base).total_seconds())))
+                hours, rem = divmod(delta, 3600)
+                minutes, seconds = divmod(rem, 60)
+                return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+        return current.strftime("%H:%M:%S")
+
+    def _format_summary_range(self, start: datetime, end: datetime) -> str:
+        return f"{self._format_summary_timestamp(start)} - {self._format_summary_timestamp(end)}"
 
     def _append_series_sample(
         self,
@@ -1444,12 +1659,38 @@ class LivePlotter:
             self._sticky_y_limits[role] = (ymin, ymax)
             return ymin, ymax
         low, high = current
+
+        # Для температурных осей используем специальную логику с округлением до 50
+        if role == "temp":
+            # Округляем ymax до ближайших 50 вверх
+            ymax_rounded = math.ceil(ymax / 50.0) * 50.0
+
+            # Буферизация: меняем high только если новое значение отличается на 10+ единиц
+            # Это предотвращает скачки при малых изменениях (например, 350 -> 351)
+            if abs(ymax_rounded - high) >= 10.0:
+                high = ymax_rounded
+
+            # ymin остаётся как есть или 0
+            low = min(ymin, 0.0)
+
+            self._sticky_y_limits[role] = (low, high)
+            return low, high
+
+        # Для остальных осей (масса) используем старую логику
         margin = max(1.0, self._y_headroom * 0.35)
         shrink_margin = margin * 3.0
+
+        # Гарантируем минимум headroom сверху от максимального значения
+        min_high = ymax + self._y_headroom
+
         if ymax > high - margin:
-            high = ymax + margin * 0.5
+            high = max(min_high, ymax + margin * 0.5)
         elif ymax < high - shrink_margin:
-            high = ymax + margin
+            high = max(min_high, ymax + margin)
+        else:
+            # Если значение в пределах - всё равно проверяем минимальный headroom
+            high = max(high, min_high)
+
         if ymin < low + margin:
             low = ymin - margin * 0.5
         elif ymin > low + shrink_margin:

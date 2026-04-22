@@ -4,7 +4,9 @@ from datetime import datetime, timedelta
 
 from app.services.plot_series_helpers import (
     append_series_sample,
+    detect_dtg_peaks,
     dtg_values,
+    dtg_trend_values,
     mass_series_values,
 )
 from app.services.plot_style_helpers import sanitize_series_style
@@ -40,6 +42,21 @@ class PlotHelperTests(unittest.TestCase):
         append_series_sample(timestamps, values, raw, 1.0)
         append_series_sample(timestamps, values, raw, 2.0)
         self.assertEqual(len(timestamps), 1)
+
+    def test_dtg_peak_detection_returns_main_peak_and_count(self) -> None:
+        now = datetime(2026, 1, 1, 12, 0, 0)
+        timestamps = [now + timedelta(minutes=index) for index in range(8)]
+        dtg = [float("nan"), -0.1, -0.8, -0.15, -0.65, -0.05, -1.2, -0.02]
+        analysis = detect_dtg_peaks(timestamps, dtg, max_peaks=3, min_spacing_seconds=30)
+        self.assertEqual(analysis["peak_count"], 2)
+        self.assertAlmostEqual(float(analysis["main_peak"]["value"]), -1.2)
+        self.assertAlmostEqual(float(analysis["current"]), -0.02)
+
+    def test_dtg_trend_smooths_spike_train(self) -> None:
+        values = [float("nan"), -0.1, -0.8, -0.15, -0.65, -0.05, -1.2, -0.02]
+        trend = dtg_trend_values(values, window=3)
+        self.assertEqual(len(trend), len(values))
+        self.assertLess(abs(trend[6]), 1.2)
 
 
 if __name__ == "__main__":

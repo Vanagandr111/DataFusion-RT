@@ -18,10 +18,12 @@ class ScaleReader:
         config: ScaleConfig,
         test_mode: bool = False,
         logger: logging.Logger | None = None,
+        log_raw_data: bool = False,
     ) -> None:
         self.config = config
         self.test_mode = test_mode
         self.logger = logger or logging.getLogger(__name__)
+        self.log_raw_data = log_raw_data
         self._serial: serial.Serial | None = None
         self._test_started = time.monotonic()
         self._next_connect_attempt_at = 0.0
@@ -279,7 +281,10 @@ class ScaleReader:
 
         text = raw.decode("ascii", errors="ignore").strip()
         if text:
-            self.logger.debug("Сырые данные весов: %r", text)
+            if self.log_raw_data:
+                self.logger.info("[RAW SCALE] %r", text)
+            else:
+                self.logger.debug("Сырые данные весов: %r", text)
         return text or None
 
     def _log_unparsed_line(self, raw_line: str) -> None:

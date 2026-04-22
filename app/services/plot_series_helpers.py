@@ -17,6 +17,32 @@ def coerce_timestamp(raw_timestamp: str | datetime | None) -> datetime | None:
     return parsed.replace(tzinfo=None) if parsed.tzinfo else parsed
 
 
+def format_timestamp(timestamp: datetime | str | None, start_time: datetime | str | None, time_format: str = "absolute") -> str:
+    """Форматирует временную метку в зависимости от настройки.
+
+    Args:
+        timestamp: Временная метка для форматирования
+        start_time: Время начала измерений (для relative формата), может быть строкой или datetime
+        time_format: "absolute" для текущего времени, "relative" для времени от старта
+
+    Returns:
+        Отформатированная строка времени
+    """
+    dt = coerce_timestamp(timestamp)
+    if dt is None:
+        return "--:--:--"
+
+    if time_format == "relative" and start_time is not None:
+        start_dt = coerce_timestamp(start_time)
+        if start_dt is not None:
+            delta = max(0, int(round((dt - start_dt).total_seconds())))
+            hours, rem = divmod(delta, 3600)
+            minutes, seconds = divmod(rem, 60)
+            return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+    return dt.strftime("%H:%M:%S")
+
+
 def smooth_values(values: list[float], window: int = 5) -> list[float]:
     if window <= 1:
         return values
@@ -104,6 +130,125 @@ def dtg_values(timestamps: list[datetime], values: list[float], *, smooth: bool)
         previous_value = value
         previous_time = timestamp
     return smooth_values(result) if smooth else result
+
+
+def dtg_trend_values(values: list[float], *, window: int = 9) -> list[float]:
+    return smooth_values(values, window=max(3, window))
+
+
+def detect_dtg_peaks(
+    timestamps: list[datetime],
+    values: list[float],
+    *,
+    max_peaks: int = 5,
+    min_spacing_seconds: float = 75.0,
+) -> dict[str, object]:
+    finite_points = [
+        (index, timestamp, float(value))
+        for index, (timestamp, value) in enumerate(zip(timestamps, values))
+        if not math.isnan(value)
+    ]
+    if not finite_points:
+        return {
+            "current": None,
+            "mean": None,
+            "main_peak": None,
+            "peaks": [],
+            "peak_count": 0,
+            "threshold": None,
+        }
+
+    current = finite_points[-1][2]
+    mean_value = sum(value for _, _, value in finite_points) / len(finite_points)
+    abs_values = sorted(abs(value) for _, _, value in finite_points)
+    strongest = abs_values[-1]
+    percentile_85 = _percentile(abs_values, 0.85)
+    threshold = max(0.02, strongest * 0.33, percentile_85 * 0.9)
+
+    candidates: list[dict[str, object]] = []
+    for index in range(1, len(values) - 1):
+        value = values[index]
+        if math.isnan(value) or abs(value) < threshold:
+            continue
+        left = _nearest_finite_neighbor(values, index, step=-1)
+        right = _nearest_finite_neighbor(values, index, step=1)
+        if left is None or right is None:
+            continue
+        if abs(value) >= abs(left) and abs(value) >= abs(right):
+            candidates.append(
+                {
+                    "index": index,
+                    "timestamp": timestamps[index],
+                    "value": value,
+                }
+            )
+
+    if not candidates:
+        main_index, main_timestamp, main_value = max(
+            finite_points, key=lambda item: abs(item[2])
+        )
+        main_peak = {
+            "index": main_index,
+            "timestamp": main_timestamp,
+            "value": main_value,
+        }
+        return {
+            "current": current,
+            "mean": mean_value,
+            "main_peak": main_peak,
+            "peaks": [main_peak],
+            "peak_count": 1,
+            "threshold": threshold,
+        }
+
+    selected: list[dict[str, object]] = []
+    for candidate in sorted(candidates, key=lambda item: abs(float(item["value"])), reverse=True):
+        candidate_time = candidate["timestamp"]
+        if any(
+            abs((candidate_time - peak["timestamp"]).total_seconds()) < min_spacing_seconds
+            for peak in selected
+        ):
+            continue
+        selected.append(candidate)
+        if len(selected) >= max_peaks:
+            break
+
+    selected.sort(key=lambda item: item["timestamp"])
+    main_peak = max(selected, key=lambda item: abs(float(item["value"])))
+    return {
+        "current": current,
+        "mean": mean_value,
+        "main_peak": main_peak,
+        "peaks": selected,
+        "peak_count": len(selected),
+        "threshold": threshold,
+    }
+
+
+def _nearest_finite_neighbor(values: list[float], index: int, *, step: int) -> float | None:
+    probe = index + step
+    while 0 <= probe < len(values):
+        value = values[probe]
+        if not math.isnan(value):
+            return value
+        probe += step
+    return None
+
+
+def _percentile(sorted_values: list[float], fraction: float) -> float:
+    if not sorted_values:
+        return 0.0
+    if len(sorted_values) == 1:
+        return sorted_values[0]
+    position = max(0.0, min(1.0, fraction)) * (len(sorted_values) - 1)
+    lower_index = int(math.floor(position))
+    upper_index = int(math.ceil(position))
+    if lower_index == upper_index:
+        return sorted_values[lower_index]
+    lower_value = sorted_values[lower_index]
+    upper_value = sorted_values[upper_index]
+    weight = position - lower_index
+    return lower_value + (upper_value - lower_value) * weight
 
 
 def append_series_sample(

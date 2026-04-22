@@ -20,10 +20,12 @@ class FurnaceReader:
         config: FurnaceConfig,
         test_mode: bool = False,
         logger: logging.Logger | None = None,
+        log_raw_data: bool = False,
     ) -> None:
         self.config = config
         self.test_mode = test_mode
         self.logger = logger or logging.getLogger(__name__)
+        self.log_raw_data = log_raw_data
         self._client = None
         self._test_started = time.monotonic()
         self._next_connect_attempt_at = 0.0
@@ -163,6 +165,8 @@ class FurnaceReader:
             return None
 
         if hasattr(response, "isError") and response.isError():
+            if self.log_raw_data:
+                self.logger.info("[RAW MODBUS ERROR] Регистр %s, функция %s: %s", register, function_code, response)
             self.logger.warning("Ошибка Modbus при чтении регистра %s: %s", register, response)
             return None
 
@@ -170,6 +174,9 @@ class FurnaceReader:
         if not registers:
             self.logger.warning("Нет данных регистра в ответе для регистра %s", register)
             return None
+
+        if self.log_raw_data:
+            self.logger.info("[RAW MODBUS] Регистр %s, функция %s, устройство %s: %s", register, function_code, self.config.slave_id, registers)
 
         return [int(value) for value in registers]
 

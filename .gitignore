@@ -84,3 +84,8 @@ tools/python38-win32/
 config/*.bak
 config/*.tmp
 config/*~
+# Added by code-review-graph
+.code-review-graph/
+
+# NerzulOS data directory
+.auto-claude/

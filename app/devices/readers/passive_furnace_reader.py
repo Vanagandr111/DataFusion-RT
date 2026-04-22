@@ -32,10 +32,12 @@ class PassiveFurnaceReader:
         config: FurnaceConfig,
         test_mode: bool = False,
         logger: logging.Logger | None = None,
+        log_raw_data: bool = False,
     ) -> None:
         self.config = config
         self.test_mode = test_mode
         self.logger = logger or logging.getLogger(__name__)
+        self.log_raw_data = log_raw_data
         self._serial: serial.Serial | None = None
         self._parser = ModbusRtuFrameParser(allow_masked_crc=self.config.bytesize == 7)
         self._pending_requests: deque[PendingRequest] = deque()
@@ -131,6 +133,18 @@ class PassiveFurnaceReader:
 
     def _process_frame(self, frame: ModbusFrame) -> None:
         self._purge_stale_requests(frame.timestamp)
+
+        if self.log_raw_data:
+            self.logger.info(
+                "[RAW MODBUS PASSIVE] Slave %s, Func %s, Addr %s, Qty %s, Request=%s, Response=%s",
+                frame.slave_id,
+                frame.function_code,
+                frame.starting_address,
+                frame.quantity,
+                frame.is_read_request,
+                frame.is_read_response,
+            )
+
         if frame.slave_id != self.config.slave_id:
             return
         if frame.is_read_request:
@@ -141,6 +155,10 @@ class PassiveFurnaceReader:
         registers = frame.get_registers()
         if not registers:
             return
+
+        if self.log_raw_data:
+            self.logger.info("[RAW MODBUS PASSIVE REGISTERS] Slave %s: %s", frame.slave_id, registers)
+
         request = self._pop_matching_request(frame, len(registers))
         if request is None:
             return
