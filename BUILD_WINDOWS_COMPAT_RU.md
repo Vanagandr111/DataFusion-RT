@@ -23,6 +23,7 @@
 - целевые системы: Windows 10 / 11
 - сборка: `scripts\build_exe.bat modern`
 - среда: текущая `.venv`
+- запуск исходников: `scripts\start_win10_11.bat`
 
 ### Legacy-сборка для Windows 7
 
@@ -46,6 +47,7 @@
 
 1. `scripts\install_win7.bat`
 2. `scripts\build_win7.bat`
+3. `scripts\start_win7.bat` для запуска исходников именно через `.venv-win7-32`
 
 Важно:
 
@@ -56,6 +58,13 @@
 - legacy пакет дополнительно кладёт рядом UCRT DLL:
   - `ucrtbase.dll`
   - `api-ms-win-crt-*.dll`
+- дополнительно можно использовать Win7 path-hack DLL:
+  - положить `api-ms-win-core-path-l1-1-0.dll` в:
+    - `scripts\win7-hacks\x86\`
+    - `scripts\win7-hacks\x64\`
+  - build сам выберет нужную DLL по архитектуре пакета
+  - после этого `scripts\build_win7_x86.bat` и `scripts\build_exe.bat win7` автоматически положат её рядом с `DataFusion-RT.exe`
+- это дополнительный слой совместимости для Win7, а не замена всей legacy toolchain-схемы
 - в build добавлен `hidden-import secrets`, чтобы stdlib-модуль не терялся в legacy сборке
 - для legacy `Win7` сборки из PyInstaller исключён `multiprocessing`, потому что приложению он не нужен, а его runtime hook тянет `_socket` и может падать на старом Win7 ещё до запуска GUI
 - для legacy `Win7` сборки также исключены `pkg_resources` / `setuptools`, потому что их runtime hook тоже может тянуть `email -> socket -> _socket` и падать на старом Win7 ещё до старта интерфейса

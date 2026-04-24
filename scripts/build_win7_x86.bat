@@ -9,6 +9,7 @@ set "BUILD_DIR=build-win7-x86"
 set "ZIP_PATH=%DIST_DIR%\\DataFusion-RT-win7-x86.zip"
 set "PACKAGE_DIR=%DIST_DIR%\\DataFusion-RT"
 set "STAGE_PACKAGE_DIR=%STAGE_DIST_DIR%\\DataFusion-RT"
+set "WIN7_PATH_HACK_DLL=scripts\\win7-hacks\\x86\\api-ms-win-core-path-l1-1-0.dll"
 
 if exist "%PACKAGE_DIR%\DataFusion-RT.exe" (
     powershell -NoProfile -ExecutionPolicy Bypass -Command ^
@@ -70,6 +71,15 @@ copy /y "config\config.example.yaml" "%STAGE_PACKAGE_DIR%\config\config.example.
 copy /y "README.md" "%STAGE_PACKAGE_DIR%\README.md" >nul
 copy /y "BUILD_WINDOWS_COMPAT_RU.md" "%STAGE_PACKAGE_DIR%\BUILD_WINDOWS_COMPAT_RU.md" >nul
 copy /y "RUN_FROM_FOLDER_RU.txt" "%STAGE_PACKAGE_DIR%\RUN_FROM_FOLDER_RU.txt" >nul
+
+if exist "%WIN7_PATH_HACK_DLL%" (
+    echo Including Win7 path hack DLL...
+    copy /y "%WIN7_PATH_HACK_DLL%" "%STAGE_PACKAGE_DIR%\api-ms-win-core-path-l1-1-0.dll" >nul
+) else (
+    echo Win7 path hack DLL not found: %WIN7_PATH_HACK_DLL%
+    echo Legacy package will be built without api-ms-win-core-path-l1-1-0.dll.
+    echo If needed, place the DLL there and rebuild.
+)
 
 if exist "C:\Windows\SysWOW64\ucrtbase.dll" copy /y "C:\Windows\SysWOW64\ucrtbase.dll" "%STAGE_PACKAGE_DIR%\ucrtbase.dll" >nul
 if exist "C:\Windows\SysWOW64\downlevel\api-ms-win-crt-runtime-l1-1-0.dll" (

@@ -216,6 +216,8 @@ class LivePlotter:
         if view_mode == self._view_mode:
             return
         self._view_mode = view_mode
+        if view_mode == self.VIEW_DTG:
+            self._smooth_enabled = True
         self._reset_toolbar_modes()
         self._render_current_view()
 

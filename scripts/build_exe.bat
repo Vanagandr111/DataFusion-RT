@@ -4,6 +4,7 @@ cd /d "%~dp0\.."
 
 set "TARGET=%~1"
 if "%TARGET%"=="" set "TARGET=modern"
+set "WIN7_PATH_HACK_DLL="
 
 if not exist ".venv\Scripts\python.exe" (
     echo Virtual environment was not found.
@@ -41,6 +42,11 @@ if /I "%TARGET%"=="win7" (
         echo Use a dedicated legacy venv and requirements-win7.txt.
         pause
         exit /b 1
+    )
+    if "%PYBITS%"=="32" (
+        set "WIN7_PATH_HACK_DLL=scripts\\win7-hacks\\x86\\api-ms-win-core-path-l1-1-0.dll"
+    ) else (
+        set "WIN7_PATH_HACK_DLL=scripts\\win7-hacks\\x64\\api-ms-win-core-path-l1-1-0.dll"
     )
 )
 
@@ -88,6 +94,17 @@ copy /y "config\config.yaml" "dist\DataFusion-RT\config\config.yaml" >nul
 copy /y "config\config.example.yaml" "dist\DataFusion-RT\config\config.example.yaml" >nul
 copy /y "README.md" "dist\DataFusion-RT\README.md" >nul
 if exist "BUILD_WINDOWS_COMPAT_RU.md" copy /y "BUILD_WINDOWS_COMPAT_RU.md" "dist\DataFusion-RT\BUILD_WINDOWS_COMPAT_RU.md" >nul
+
+if /I "%TARGET%"=="win7" (
+    if exist "%WIN7_PATH_HACK_DLL%" (
+        echo Including Win7 path hack DLL...
+        copy /y "%WIN7_PATH_HACK_DLL%" "dist\DataFusion-RT\api-ms-win-core-path-l1-1-0.dll" >nul
+    ) else (
+        echo Win7 path hack DLL not found: %WIN7_PATH_HACK_DLL%
+        echo Legacy package was built without api-ms-win-core-path-l1-1-0.dll.
+        echo If needed, place the DLL there and rebuild.
+    )
+)
 
 echo Build completed.
 echo EXE: dist\DataFusion-RT\DataFusion-RT.exe

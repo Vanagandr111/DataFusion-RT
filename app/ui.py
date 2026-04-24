@@ -3604,12 +3604,13 @@ class LabForgeApp(tk.Tk):
         }
         self.summary_options_button = ttk.Button(
             controls,
-            text="☰ Отчёт",
+            text="☰",
             style="Soft.TButton",
             command=self._toggle_summary_options_panel,
-            width=12,
+            width=3,
         )
         self.summary_options_button.pack(anchor="e")
+        ToolTip(self.summary_options_button, "Открыть или скрыть состав отчёта.")
         self.summary_options_panel = ttk.Frame(summary_card, style="CardAlt.TFrame", padding=self._pad(8, 8))
         self.summary_options_panel.grid(row=1, column=1, sticky="ne", padx=(self._pad_x(10), 0), pady=(self._pad_y(10), 0))
         for key, label in (

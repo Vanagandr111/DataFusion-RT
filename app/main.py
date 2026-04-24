@@ -8,14 +8,12 @@ if __package__ in {None, ""}:
 
 import argparse
 import sys
-from tkinter import messagebox
 
 from app.config import load_config, resolve_path
-from app.crash_logging import bind_tk_crash_logging, install_crash_logging
+from app.crash_logging import install_crash_logging
 from app.logger_setup import setup_logging
 from app.models import AppConfig
 from app.single_instance import acquire_single_instance
-from app.ui import LabForgeApp
 from app.utils.serial_tools import format_port_listing, list_available_ports, port_exists
 
 
@@ -46,6 +44,8 @@ def main() -> int:
     acquired, _guard = acquire_single_instance("Global\\DataFusionRT_SingleInstance")
     if not acquired:
         try:
+            from tkinter import messagebox
+
             messagebox.showerror(
                 "DataFusion RT",
                 "Программа уже запущена.\nЗакройте второй экземпляр перед новым запуском.",
@@ -70,6 +70,9 @@ def main() -> int:
     logger.info("Config path: %s", config_path)
     logger.info("Crash log path: %s", crash_logger.path)
     _log_port_diagnostics(logger, config)
+
+    from app.crash_logging import bind_tk_crash_logging
+    from app.ui import LabForgeApp
 
     app = LabForgeApp(config=config, config_path=config_path, logger=logger)
     bind_tk_crash_logging(app, crash_logger)
