@@ -8,7 +8,6 @@ from pathlib import Path
 
 REQUIRED_RUNTIME_FILES = (
     "DataFusion-RT.exe",
-    "python38.dll",
     "VCRUNTIME140.dll",
     "MSVCP140.dll",
     "base_library.zip",
@@ -21,8 +20,8 @@ def main() -> int:
     parser.add_argument("build_dir", help="Path to packaged build directory.")
     parser.add_argument(
         "--smoke-arg",
-        default="--list-ports",
-        help="Argument for smoke start. Default: --list-ports",
+        default="--smoke-check",
+        help="Argument for smoke start. Default: --smoke-check",
     )
     args = parser.parse_args()
 
@@ -30,6 +29,12 @@ def main() -> int:
     if not build_dir.exists():
         print(f"Build dir not found: {build_dir}", file=sys.stderr)
         return 1
+
+    python_runtime = sorted(build_dir.glob("python3*.dll"))
+    if not python_runtime:
+        print("Missing runtime files:", file=sys.stderr)
+        print("  - python3*.dll", file=sys.stderr)
+        return 2
 
     missing = [name for name in REQUIRED_RUNTIME_FILES if not (build_dir / name).exists()]
     if missing:

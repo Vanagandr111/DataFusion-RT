@@ -49,6 +49,26 @@
 2. `scripts\build_win7.bat`
 3. `scripts\start_win7.bat` для запуска исходников именно через `.venv-win7-32`
 
+### Альтернативная Win7-сборка на PythonWindows
+
+- целевая система: Windows 7 x86
+- установка toolchain: `scripts\install_win7_pythonwindows.bat`
+- запуск исходников: `scripts\start_win7_pythonwindows.bat`
+- сборка: `scripts\build_win7_pythonwindows_x86.bat`
+- обязательная среда: отдельный PythonWindows `3.9.x x86`
+- текущий контур использует `PythonWindows 3.9.23 x86`
+- результат:
+  - папка: `dist-win7-pw-x86/DataFusion-RT`
+  - zip: `dist-win7-pw-x86/DataFusion-RT-win7-pythonwindows-x86.zip`
+
+Этот путь нужен, если обычный legacy-контур на официальном `Python 3.8.10 x86`
+упирается в Win7 x86 ошибки вроде:
+
+- `_ctypes`
+- `pyserial`
+- `serialwin32`
+- другие DLL-барьеры официального runtime
+
 Важно:
 
 - запускать только папку `dist-win7-x86/DataFusion-RT` целиком
@@ -87,4 +107,5 @@ Windows XP сейчас не поддерживается.
 
 - `modern` build: для Win10/11
 - `win7` build: отдельная сборка из Python 3.8.x x86
+- `win7 + PythonWindows`: отдельная сборка из PythonWindows 3.9.x x86
 - `xp`: только отдельный legacy-проект или legacy-ветка

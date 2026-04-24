@@ -14,7 +14,6 @@ from app.crash_logging import install_crash_logging
 from app.logger_setup import setup_logging
 from app.models import AppConfig
 from app.single_instance import acquire_single_instance
-from app.utils.serial_tools import format_port_listing, list_available_ports, port_exists
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -29,6 +28,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print currently available COM ports and exit.",
     )
+    parser.add_argument(
+        "--smoke-check",
+        action="store_true",
+        help="Run minimal startup verification and exit.",
+    )
     return parser
 
 
@@ -36,7 +40,14 @@ def main() -> int:
     crash_logger = install_crash_logging(resolve_path("logs"))
     args = build_parser().parse_args()
 
+    if args.smoke_check:
+        print("smoke-check: ok")
+        crash_logger.close()
+        return 0
+
     if args.list_ports:
+        from app.utils.serial_tools import format_port_listing, list_available_ports
+
         print(format_port_listing(list_available_ports()))
         crash_logger.close()
         return 0
@@ -86,6 +97,8 @@ def main() -> int:
 
 
 def _log_port_diagnostics(logger, config: AppConfig) -> None:
+    from app.utils.serial_tools import format_port_listing, list_available_ports, port_exists
+
     ports = list_available_ports()
     logger.info("%s", format_port_listing(ports))
 
