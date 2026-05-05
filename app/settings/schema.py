@@ -57,16 +57,17 @@ DEFAULTS: dict[str, object] = {
     "app.time_format": "absolute",
     "app.csv_path": "data/measurements.csv",
     "app.log_path": "logs/app.log",
+    "app.session_save_format": "v2",
     "app.filter_anti_spam_enabled": True,
     "app.filter_anti_spam_window_sec": 0.5,
     "app.filter_anti_glitch_enabled": True,
     "app.filter_anti_glitch_threshold": 10.0,
-    "app.filter_step_enabled": False,
-    "app.filter_step_interval_sec": 1.0,
-    "app.step_mode": "free",
-    "app.step_mass_interval_sec": 1.0,
-    "app.step_furnace_pv_interval_sec": 1.0,
-    "app.step_furnace_sv_interval_sec": 1.0,
+    "app.filter_step_enabled": True,
+    "app.filter_step_interval_sec": 5.0,
+    "app.step_mode": "fixed",
+    "app.step_mass_interval_sec": 5.0,
+    "app.step_furnace_pv_interval_sec": 5.0,
+    "app.step_furnace_sv_interval_sec": 5.0,
 }
 
 SETTINGS_SECTIONS: list[
@@ -137,12 +138,13 @@ SETTINGS_SECTIONS: list[
             ("app.fullscreen", "Полный экран", "bool", "Если включено, окно откроется на весь экран.", None),
             ("app.csv_path", "Файл CSV", "entry", "Основной файл накопления измерений.", None),
             ("app.log_path", "Файл журнала", "entry", "Файл служебного журнала программы.", None),
+            ("app.session_save_format", "Формат сессии", "combo", "Формат файлов сессии: v2 — новый оптимизированный, v1 — старый совместимый.", ("v2", "v1")),
             ("app.enable_file_logging", "Включить автологирование", "bool", "Записывать служебный журнал в файл на диске.", None),
             ("app.log_device_raw_data", "Логировать сырые данные устройств", "bool", "Записывать в журнал сырые данные от весов и Modbus-трафик печи для отладки.", None),
         ],
     ),
     (
-        "Фильтрация данных",
+        "Запись",
         [
             ("app.filter_anti_spam_enabled", "Анти-спам фильтр", "bool", "Удаляет одинаковые значения в течение заданного времени.", None),
             ("app.filter_anti_spam_window_sec", "Окно анти-спама, сек", "entry", "Время в секундах, в течение которого одинаковые значения игнорируются.", None),
@@ -157,6 +159,7 @@ SETTINGS_SECTIONS: list[
 TABLE_COLUMN_SPECS: tuple[tuple[str, str, int, str], ...] = (
     ("row_number", "№", 70, "center"),
     ("timestamp", "Время", 270, "w"),
+    ("elapsed_seconds", "Время, с", 110, "center"),
     ("mass", "Масса, г", 130, "center"),
     ("pv", "Камера PV, °C", 150, "center"),
     ("sv", "Термопара SV, °C", 170, "center"),

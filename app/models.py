@@ -75,6 +75,7 @@ class ApplicationConfig:
     fullscreen: bool = False
     font_scale: float = 1.0
     default_export_format: str = "csv"
+    session_save_format: str = "v2"
     plot_styles: dict[str, dict[str, object]] = field(default_factory=dict)
     plot_autoscale_enabled: bool = True
     plot_manual_x_seconds: float = 600.0
@@ -87,13 +88,13 @@ class ApplicationConfig:
     filter_anti_spam_window_sec: float = 0.5
     filter_anti_glitch_enabled: bool = True
     filter_anti_glitch_threshold: float = 10.0
-    filter_step_enabled: bool = False
-    filter_step_interval_sec: float = 1.0
+    filter_step_enabled: bool = True
+    filter_step_interval_sec: float = 5.0
     # Настройки шага записи для разных осей
-    step_mode: str = "free"  # "free", "fixed", "custom"
-    step_mass_interval_sec: float = 1.0
-    step_furnace_pv_interval_sec: float = 1.0
-    step_furnace_sv_interval_sec: float = 1.0
+    step_mode: str = "fixed"  # "free", "fixed", "custom"
+    step_mass_interval_sec: float = 5.0
+    step_furnace_pv_interval_sec: float = 5.0
+    step_furnace_sv_interval_sec: float = 5.0
 
 
 @dataclass(slots=True)

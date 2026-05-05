@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ctypes
 import dataclasses
 import json
 import logging
@@ -44,6 +43,7 @@ from app.ui_support.dialogs.help_dialogs import (
 from app.ui_support.panels.left_panel import build_left_panel as build_left_panel_view
 from app.ui_support.panels.right_panel import build_right_panel as build_right_panel_view
 from app.ui_support.session_manager import (
+    autosave_action_session as autosave_action_session_data,
     autosave_session as autosave_session_data,
     autosave_timer as autosave_session_timer,
     build_session_data as build_session_payload,
@@ -67,9 +67,13 @@ def _clamp(value: float, low: float, high: float) -> float:
 
 def _enable_windows_dpi_awareness() -> None:
     try:
+        import ctypes
+
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except Exception:
         try:
+            import ctypes
+
             ctypes.windll.user32.SetProcessDPIAware()
         except Exception:
             pass
@@ -77,6 +81,8 @@ def _enable_windows_dpi_awareness() -> None:
 
 def _windows_work_area() -> tuple[int, int, int, int] | None:
     try:
+        import ctypes
+
 
         class RECT(ctypes.Structure):
             _fields_ = [
@@ -135,8 +141,8 @@ class LabForgeApp(tk.Tk):
             anti_spam_window_sec=getattr(config.app, "filter_anti_spam_window_sec", 0.5),
             anti_glitch_enabled=getattr(config.app, "filter_anti_glitch_enabled", True),
             anti_glitch_threshold=getattr(config.app, "filter_anti_glitch_threshold", 10.0),
-            step_filter_enabled=getattr(config.app, "filter_step_enabled", False),
-            step_interval_sec=getattr(config.app, "filter_step_interval_sec", 1.0),
+            step_filter_enabled=getattr(config.app, "filter_step_enabled", True),
+            step_interval_sec=getattr(config.app, "filter_step_interval_sec", 5.0),
         )
 
         self.log_handler = UILogHandler()
@@ -150,15 +156,19 @@ class LabForgeApp(tk.Tk):
         self.available_ports: list[PortInfo] = []
         self.port_map: dict[str, PortInfo] = {}
         self.port_display_map: dict[str, str] = {}
+        self._port_autodetect_running = False
         self.left_panel_visible = False
         self.right_panel_visible = False
         self.last_scale_connected = False
         self.last_furnace_connected = False
         self._last_scale_seen_at = 0.0
         self._last_furnace_seen_at = 0.0
+        self._sensor_alarm_timeout_sec = 2.5
+        self._table_autoscroll_enabled = True
         self._device_indicator_hold_s = 6.0
         self.plot_side_panels_collapsed = False
         self.table_columns_collapsed = False
+        self.table_extra_options_collapsed = True
         self.table_column_vars: dict[str, tk.BooleanVar] = {}
         self.table_column_buttons: dict[str, ttk.Checkbutton] = {}
         self.table_column_order: list[str] = [spec[0] for spec in TABLE_COLUMN_SPECS]
@@ -169,14 +179,24 @@ class LabForgeApp(tk.Tk):
         self._baseline_mass: float | None = None
         self._baseline_mass_timestamp: str | None = None
         self._baseline_mass_samples: list[float] = []
+        self._mass_correction_segments: list[tuple[str, float]] = []
+        self._mass_correction_enabled = False
+        self._mass_correction_offset = 0.0
+        self._mass_correction_start_timestamp: str | None = None
         self._baseline_capture_seconds = 3.0
         self.session_autosave_dir = resolve_path("sessions/autosave")
         self.session_autosave_dir.mkdir(parents=True, exist_ok=True)
+        self.session_action_autosave_dir = self.session_autosave_dir / "actions"
+        self.session_action_autosave_dir.mkdir(parents=True, exist_ok=True)
         self._autosave_timer_id = None
         self._autosave_session_key = ""
         self._autosave_session_day = ""
         self._autosave_session_path: Path | None = None
         self._summary_export_text = ""
+        self._undo_stack: list[dict[str, object]] = []
+        self._redo_stack: list[dict[str, object]] = []
+        self._history_limit = 8
+        self._last_action_reason = "Действий пока нет"
 
         self._apply_tk_scaling()
         self.title("DataFusion RT")
@@ -198,6 +218,7 @@ class LabForgeApp(tk.Tk):
         )
         self.table_time_format_var = tk.StringVar(value="time_ms")
         self.table_time_suffix_var = tk.StringVar(value="none")
+        self.table_elapsed_seconds_var = tk.BooleanVar(value=True)
         self.assignment_var = tk.StringVar(value="Выберите COM-порт слева.")
         self.port_status_var = tk.StringVar(value="Нажмите «Найти COM-порты».")
         self.device_check_var = tk.StringVar(
@@ -221,6 +242,9 @@ class LabForgeApp(tk.Tk):
         self._suspend_settings_autosave = False
         self._plot_panel_canvases: list[tk.Canvas] = []
         self._plot_panel_bodies: list[ttk.Frame] = []
+        self._measurement_records_lock = threading.RLock()
+        self._autosave_thread: threading.Thread | None = None
+        self._autosave_stop_event = threading.Event()
 
         self.setting_vars: dict[str, tk.Variable] = {}
         self._init_setting_vars()
@@ -352,6 +376,7 @@ class LabForgeApp(tk.Tk):
             "app.theme": self.config_data.app.theme,
             "app.csv_path": self.config_data.app.csv_path,
             "app.log_path": self.config_data.app.log_path,
+            "app.session_save_format": getattr(self.config_data.app, "session_save_format", "v2"),
             "app.enable_file_logging": self.config_data.app.enable_file_logging,
             "app.log_device_raw_data": self.config_data.app.log_device_raw_data,
         }
@@ -438,9 +463,7 @@ class LabForgeApp(tk.Tk):
         self.center_panel.grid_rowconfigure(
             0, weight=8, minsize=int(500 * self.ui_scale)
         )
-        self.center_panel.grid_rowconfigure(
-            1, weight=1, minsize=int(116 * self.ui_scale)
-        )
+        self.center_panel.grid_rowconfigure(1, weight=0, minsize=0)
         self.center_panel.grid_rowconfigure(2, weight=0)
         self.center_panel.grid_columnconfigure(0, weight=1)
         self._build_center_panel()
@@ -518,6 +541,24 @@ class LabForgeApp(tk.Tk):
             style="Soft.TButton",
             command=self.reset_font_scale,
         ).grid(row=0, column=4)
+        self.undo_button = ttk.Button(
+            self.font_toolbar, text="↶", style="Soft.TButton", width=3, command=self.undo_last_action
+        )
+        self.undo_button.grid(row=0, column=5, padx=(self._pad_x(8), self._pad_x(4)))
+        self.redo_button = ttk.Button(
+            self.font_toolbar, text="↷", style="Soft.TButton", width=3, command=self.redo_last_action
+        )
+        self.redo_button.grid(row=0, column=6)
+        self.last_action_label = ttk.Label(
+            self.font_toolbar,
+            text=f"Шаг: {self._last_action_reason}",
+            style="Subtitle.TLabel",
+            anchor="w",
+        )
+        self.last_action_label.grid(row=0, column=7, padx=(self._pad_x(8), 0), sticky="w")
+        ToolTip(self.undo_button, "Откатить последнее действие")
+        ToolTip(self.redo_button, "Вернуть откат")
+        self._update_undo_redo_buttons()
 
     def _make_menu_button(self, parent, text: str) -> tk.Menubutton:
         button = tk.Menubutton(
@@ -757,6 +798,15 @@ class LabForgeApp(tk.Tk):
         )
         self.calc_dtg_button.pack(fill="x", pady=(0, self._pad_y(5)))
         ToolTip(self.calc_dtg_button, "Показать DTG: скорость изменения массы.")
+        self.calc_dtg_abs_button = self._make_plot_tool_button(
+            calculations_body, "Модуль", self.toggle_calc_dtg_abs, width=12
+        )
+        self.calc_dtg_abs_button.pack(fill="x", pady=(0, self._pad_y(5)))
+        ToolTip(
+            self.calc_dtg_abs_button,
+            "Показывать DTG вверх по модулю. Расчёт накопления массы остаётся со знаком.",
+            placement="left",
+        )
         self.calc_normalize_button = self._make_plot_tool_button(
             calculations_body, "Нормал.", self.toggle_calc_normalization, width=12
         )
@@ -830,6 +880,7 @@ class LabForgeApp(tk.Tk):
         )
         self.table_columns_panel = ttk.Frame(table_controls, style="CardAlt.TFrame")
         self.table_columns_panel.grid(row=0, column=1, sticky="ew")
+        self.table_elapsed_seconds_var.set(True)
         table_search_controls = ttk.Frame(table_controls, style="CardAlt.TFrame")
         table_search_controls.grid(row=0, column=2, sticky="e", padx=(self._pad_x(10), 0))
         ttk.Label(
@@ -962,26 +1013,28 @@ class LabForgeApp(tk.Tk):
 
         cards = ttk.Frame(self.center_panel, style="App.TFrame")
         cards.grid(row=1, column=0, sticky="nsew", pady=(self._pad_y(8), 0))
-        for idx in range(5):
-            cards.grid_columnconfigure(idx, weight=1, uniform="metric")
+        self.metric_cards_frame = cards
         self.mass_card = MetricCard(cards, "Масса", "accent", value_size=40)
-        self.mass_card.grid(row=0, column=0, sticky="nsew", padx=(0, self._pad_x(8)))
         self.temp_card = MetricCard(cards, "t Камера PV", "heat", value_size=40)
-        self.temp_card.grid(row=0, column=1, sticky="nsew", padx=self._pad_pair(4))
         self.thermocouple_card = MetricCard(
             cards, "Термопара SV", "warning", value_size=40
-        )
-        self.thermocouple_card.grid(
-            row=0, column=2, sticky="nsew", padx=self._pad_pair(4)
         )
         self.status_card = MetricCard(
             cards, "Статус", "success", value_size=24, unit_size=1
         )
-        self.status_card.grid(row=0, column=3, sticky="nsew", padx=self._pad_pair(4))
         self.time_card = MetricCard(
             cards, "Время", "border", value_size=22, unit_size=1
         )
-        self.time_card.grid(row=0, column=4, sticky="nsew", padx=(self._pad_x(8), 0))
+        self.metric_cards = [
+            self.mass_card,
+            self.temp_card,
+            self.thermocouple_card,
+            self.status_card,
+            self.time_card,
+        ]
+        self._metric_cards_columns = 0
+        cards.bind("<Configure>", lambda _event: self._layout_metric_cards())
+        self._layout_metric_cards()
         self.mass_card.configure_action(
             text="⟳",
             command=self.sync_measurement_baseline,
@@ -1029,18 +1082,58 @@ class LabForgeApp(tk.Tk):
     def _build_right_panel(self) -> None:
         build_right_panel_view(self)
 
+    def _layout_metric_cards(self) -> None:
+        if not hasattr(self, "metric_cards_frame") or not hasattr(self, "metric_cards"):
+            return
+        width = max(1, self.metric_cards_frame.winfo_width())
+        if width >= int(1120 * self.ui_scale):
+            columns = 5
+        elif width >= int(760 * self.ui_scale):
+            columns = 3
+        else:
+            columns = 2
+        if columns == self._metric_cards_columns:
+            self._update_metric_card_wraplengths(width, columns)
+            return
+        self._metric_cards_columns = columns
+        for column in range(5):
+            self.metric_cards_frame.grid_columnconfigure(column, weight=0, uniform="")
+        for row in range(3):
+            self.metric_cards_frame.grid_rowconfigure(row, weight=0)
+        for card in self.metric_cards:
+            card.grid_forget()
+        for column in range(columns):
+            self.metric_cards_frame.grid_columnconfigure(column, weight=1, uniform="metric")
+        for index, card in enumerate(self.metric_cards):
+            row, column = divmod(index, columns)
+            card.grid(
+                row=row,
+                column=column,
+                sticky="nsew",
+                padx=self._pad_pair(4),
+                pady=(0, self._pad_y(8)) if row == 0 else (0, 0),
+            )
+        self._update_metric_card_wraplengths(width, columns)
+
+    def _update_metric_card_wraplengths(self, width: int, columns: int) -> None:
+        card_width = max(140, int(width / max(1, columns)) - self._pad_x(22))
+        for card in getattr(self, "metric_cards", []):
+            if hasattr(card, "set_wraplength"):
+                card.set_wraplength(card_width)
+
     def _refresh_plot_legend(self) -> None:
         if not hasattr(self, "legend_panel"):
             return
         for child in self.legend_panel.winfo_children():
             child.destroy()
+        self.legend_checkbuttons.clear()
 
         ttk.Label(
             self.legend_panel,
             text="Легенда:",
             style="CardText.TLabel",
         ).grid(row=0, column=0, sticky="w", padx=(0, self._pad_x(10)))
-        items = self.plotter.legend_items()
+        items = self._current_plot_legend_items()
         if not items:
             ttk.Label(
                 self.legend_panel,
@@ -1116,6 +1209,23 @@ class LabForgeApp(tk.Tk):
         )
         self.plot_live_button.state(["!disabled"] if paused else ["disabled"])
 
+    def _current_plot_legend_items(self) -> list[dict[str, object]]:
+        if self.plotter.view_mode != LivePlotter.VIEW_DTG:
+            return self.plotter.legend_items()
+        labels = (
+            ("dtg_raw", "Исходные данные DTG"),
+            ("dtg_cumulative", "Основная DTG"),
+            ("dtg_peaks", "Пики и подписи DTG"),
+        )
+        return [
+            {
+                "key": key,
+                "label": label,
+                "visible": self.plotter.is_series_visible(key),
+            }
+            for key, label in labels
+        ]
+
     def _toggle_plot_series(self, series_key: str, value_var: tk.BooleanVar) -> None:
         self.plotter.set_series_visible(series_key, bool(value_var.get()))
 
@@ -1131,6 +1241,16 @@ class LabForgeApp(tk.Tk):
                 "В таблице должна остаться хотя бы одна колонка.", logging.WARNING
             )
             return
+        if column_key == "elapsed_seconds" and hasattr(self, "table_elapsed_seconds_var"):
+            self.table_elapsed_seconds_var.set(
+                bool(self.table_column_vars[column_key].get())
+            )
+        self._apply_table_column_visibility()
+
+    def _toggle_table_elapsed_seconds_column(self) -> None:
+        enabled = bool(self.table_elapsed_seconds_var.get())
+        if "elapsed_seconds" in self.table_column_vars:
+            self.table_column_vars["elapsed_seconds"].set(enabled)
         self._apply_table_column_visibility()
 
     def _apply_table_column_visibility(self) -> None:
@@ -1155,8 +1275,13 @@ class LabForgeApp(tk.Tk):
         except ValueError:
             return None
 
-    def _reload_records_after_table_edit(self, records: list[MeasurementRecord], *, status: str) -> None:
-        self._load_records_into_ui(records)
+    def _reload_records_after_table_edit(self, records: list[MeasurementRecord], *, status: str, action_reason: str = "Изменение данных таблицы") -> None:
+        self._capture_undo_snapshot(action_reason)
+        self._load_records_into_ui(
+            records,
+            preserve_live_mass_correction=True,
+        )
+        self._create_action_autosave(action_reason)
         self._set_status(status, emit_log=False)
 
     def delete_incomplete_rows(self) -> None:
@@ -1189,6 +1314,7 @@ class LabForgeApp(tk.Tk):
         self._reload_records_after_table_edit(
             filtered,
             status=f"Удалено неполных строк: {removed}.",
+            action_reason="Удаление неполных данных",
         )
 
     def apply_filter_to_data(self) -> None:
@@ -1247,6 +1373,7 @@ class LabForgeApp(tk.Tk):
         self._reload_records_after_table_edit(
             filtered,
             status=f"Фильтрация завершена: удалено {removed} записей, осталось {len(filtered)}.",
+            action_reason="Фильтрация данных",
         )
 
     def open_step_filter_settings(self) -> None:
@@ -1454,6 +1581,7 @@ class LabForgeApp(tk.Tk):
                             self._reload_records_after_table_edit(
                                 filtered,
                                 status=f"Фильтрация завершена: удалено {removed} записей, осталось {len(filtered)}.",
+                                action_reason="Фильтрация данных (настройки шага)",
                             )
                     else:
                         self._set_status("Настройки шага и фильтра сохранены.", logging.INFO)
@@ -1521,7 +1649,7 @@ class LabForgeApp(tk.Tk):
             return
         records = list(self.measurement_records)
         del records[index]
-        self._reload_records_after_table_edit(records, status="Строка удалена из таблицы и графика.")
+        self._reload_records_after_table_edit(records, status="Строка удалена из таблицы и графика.", action_reason="Удаление строки таблицы")
 
     def smooth_selected_table_row(self) -> None:
         index = self._selected_table_record_index()
@@ -1554,7 +1682,7 @@ class LabForgeApp(tk.Tk):
             furnace_pv_timestamp=current.furnace_pv_timestamp,
             furnace_sv_timestamp=current.furnace_sv_timestamp,
         )
-        self._reload_records_after_table_edit(records, status="Строка сглажена по соседним точкам.")
+        self._reload_records_after_table_edit(records, status="Строка сглажена по соседним точкам.", action_reason="Сглаживание строки таблицы")
 
     def toggle_table_columns_panel(self) -> None:
         self.table_columns_collapsed = not self.table_columns_collapsed
@@ -1564,6 +1692,9 @@ class LabForgeApp(tk.Tk):
         else:
             self.table_columns_panel.grid()
             self.table_columns_toggle_button.configure(text="◀")
+
+    def toggle_table_extra_options_panel(self) -> None:
+        return
 
     def toggle_plot_side_panels(self) -> None:
         self.plot_side_panels_collapsed = not self.plot_side_panels_collapsed
@@ -1893,7 +2024,7 @@ class LabForgeApp(tk.Tk):
         )
         self._make_settings_note_label(
             devices_frame,
-            "Формат списка: COM-порт - имя интерфейса в системе - тип устройства. Можно ввести вручную.",
+            "Для весов обычно выбирается USB-Serial адаптер без признака RS-485. Часто это CH340, WCH, USB-SERIAL, USB Serial или UART. Если весы настроены на текстовый режим, порт должен отдавать строки массы.",
             wraplength=int(640 * self.ui_scale),
         ).grid(row=0, column=2, sticky="nsew", padx=(self._pad_x(12), 0))
 
@@ -1915,7 +2046,7 @@ class LabForgeApp(tk.Tk):
         )
         self._make_settings_note_label(
             devices_frame,
-            "Для печи обычно выбирается USB-RS485 адаптер. Ищите не только RS-485 в названии, но и системные имена драйвера адаптера: CH340, WCH, USB-SERIAL CH340, USB Serial, UART.",
+            "Для печи выбирайте USB-RS485 адаптер или порт, где идет Modbus/RS-485 трафик печи. В названии часто есть RS-485, RS485, 485, converter или adapter.",
             wraplength=int(640 * self.ui_scale),
         ).grid(row=1, column=2, sticky="nsew", padx=(self._pad_x(12), 0))
 
@@ -2195,27 +2326,119 @@ class LabForgeApp(tk.Tk):
     def _run_port_autodetect(self, on_startup: bool = False) -> None:
         if on_startup and not bool(self.auto_detect_ports_var.get()):
             return
-        self.available_ports = list_available_ports()
+        if self._port_autodetect_running:
+            self._set_status("Автопоиск COM-портов уже выполняется.", logging.INFO)
+            return
+        self._port_autodetect_running = True
+        self.device_check_var.set("Автопоиск COM-портов выполняется...")
+        self.port_status_var.set("Автопоиск COM-портов выполняется...")
+
+        def worker() -> None:
+            try:
+                ports = list_available_ports()
+                detected = self._detect_ports_by_probe(ports)
+                self.after(0, lambda: self._finish_port_autodetect(ports, detected, on_startup))
+            except Exception as exc:
+                self.after(0, lambda: self._fail_port_autodetect(exc, on_startup))
+
+        threading.Thread(
+            target=worker,
+            name="labforge-port-autodetect",
+            daemon=True,
+        ).start()
+
+    def _detect_ports_by_probe(self, ports: list[PortInfo]) -> dict[str, PortInfo]:
+        detected: dict[str, PortInfo] = {}
+        fallback = detect_preferred_ports(ports)
+        used_devices: set[str] = set()
+
+        for port in self._probe_order(ports, preferred=fallback.get("scale")):
+            scale_config = dataclasses.replace(self.config_data.scale, port=port.device)
+            ok, message = probe_scale_port(
+                scale_config,
+                test_mode=self.config_data.app.test_mode
+                and self.config_data.app.test_mode_scope in {"all", "scale"},
+                logger=self.logger.getChild("probe.scale"),
+            )
+            self.logger.info("Автопоиск весов %s: %s", port.device, message)
+            if ok:
+                detected["scale"] = port
+                used_devices.add(port.device.upper())
+                break
+
+        for port in self._probe_order(ports, preferred=fallback.get("furnace")):
+            if port.device.upper() in used_devices:
+                continue
+            furnace_config = dataclasses.replace(self.config_data.furnace, port=port.device)
+            ok, message = probe_furnace_port(
+                furnace_config,
+                test_mode=self.config_data.app.test_mode
+                and self.config_data.app.test_mode_scope in {"all", "furnace"},
+                logger=self.logger.getChild("probe.furnace"),
+            )
+            self.logger.info("Автопоиск печи %s: %s", port.device, message)
+            if ok:
+                detected["furnace"] = port
+                used_devices.add(port.device.upper())
+                break
+
+        for kind, port in fallback.items():
+            if kind not in detected and port.device.upper() not in used_devices:
+                detected[kind] = port
+                used_devices.add(port.device.upper())
+        return detected
+
+    def _probe_order(
+        self, ports: list[PortInfo], *, preferred: PortInfo | None
+    ) -> list[PortInfo]:
+        ordered: list[PortInfo] = []
+        if preferred is not None:
+            ordered.append(preferred)
+        for port in ports:
+            if all(port.device.upper() != existing.device.upper() for existing in ordered):
+                ordered.append(port)
+        return ordered
+
+    def _finish_port_autodetect(
+        self,
+        ports: list[PortInfo],
+        detected: dict[str, PortInfo],
+        on_startup: bool,
+    ) -> None:
+        self._port_autodetect_running = False
+        self.available_ports = ports
         self.port_map = {port.device.upper(): port for port in self.available_ports}
         self.port_display_map = {
             port.device.upper(): self._settings_port_label(port)
             for port in self.available_ports
         }
-        detected = detect_preferred_ports(self.available_ports)
         assigned: list[str] = []
 
         furnace_port = detected.get("furnace")
         if furnace_port is not None:
             self.furnace_port_var.set(furnace_port.device)
+            self.config_data.furnace.port = furnace_port.device
             assigned.append(f"печь: {furnace_port.device}")
 
         scale_port = detected.get("scale")
         if scale_port is not None:
             self.scale_port_var.set(scale_port.device)
+            self.config_data.scale.port = scale_port.device
             assigned.append(f"весы: {scale_port.device}")
 
         self._sync_port_display_vars()
+        if (
+            hasattr(self, "settings_scale_combo")
+            and self.settings_scale_combo.winfo_exists()
+        ):
+            values = [self._settings_port_label(port) for port in self.available_ports]
+            self.settings_scale_combo.configure(values=values)
+            self.settings_furnace_combo.configure(values=values)
+        self._sync_port_display_vars()
         self._refresh_diagnostics()
+        self._update_action_buttons()
+        if assigned and self.autosave_settings_var.get():
+            save_config(self.config_data, self.config_path)
 
         missing: list[str] = []
         if furnace_port is None:
@@ -2252,6 +2475,15 @@ class LabForgeApp(tk.Tk):
             self.device_check_var.set(message)
             self.port_status_var.set(message)
             self._set_status(message, logging.WARNING)
+
+    def _fail_port_autodetect(self, exc: Exception, on_startup: bool) -> None:
+        self._port_autodetect_running = False
+        message = f"Автопоиск COM-портов не выполнен: {exc}"
+        self.device_check_var.set(message)
+        self.port_status_var.set(message)
+        self._set_status(message, logging.WARNING)
+        if on_startup:
+            messagebox.showwarning("DataFusion RT", message, parent=self)
 
     def assign_selected_to_scale(self) -> None:
         device = self._get_selected_tree_device()
@@ -2359,6 +2591,7 @@ class LabForgeApp(tk.Tk):
             self._baseline_mass = None
             self._baseline_mass_timestamp = None
             self._baseline_mass_samples.clear()
+            self._mass_correction_segments.clear()
             self.plotter.clear()
             self.data_filter.reset()  # Сбрасываем фильтр при старте новой сессии
         self.controller.start()
@@ -2370,7 +2603,10 @@ class LabForgeApp(tk.Tk):
         if not self.controller.running:
             self._set_status("Опрос уже остановлен.")
             return
-        self.controller.stop()
+        if not self.controller.stop():
+            self._set_status("Опрос не остановился штатно. COM-порты закрыты, но поток ещё завершается.", logging.ERROR)
+            self._update_action_buttons()
+            return
         self._acquisition_paused = False
         self._set_status("Измерение остановлено.")
         self._update_action_buttons()
@@ -2382,31 +2618,58 @@ class LabForgeApp(tk.Tk):
         if not self.controller.running:
             self._set_status("Измерение уже остановлено.", logging.WARNING)
             return
-        self.controller.stop()
+        if not self.controller.stop():
+            self._set_status("Не удалось штатно поставить измерение на паузу: поток ещё завершается.", logging.ERROR)
+            self._update_action_buttons()
+            return
         self._acquisition_paused = True
         self._set_status("Измерение поставлено на паузу. Данные не читаются до повторного старта.", logging.INFO)
         self._update_action_buttons()
 
     def clear_graph(self) -> None:
         from tkinter import messagebox
+        running_before_reset = self.controller.running
+        preserved_correction_enabled = self._mass_correction_enabled
+        preserved_correction_offset = self._mass_correction_offset
+        preserved_correction_start_timestamp = self._mass_correction_start_timestamp
+        warning = "Вы уверены, что хотите очистить график и таблицу?\n\nДействие нельзя будет отменить."
+        if running_before_reset:
+            warning += "\n\nТекущий опрос будет остановлен, COM-порты будут освобождены."
         confirmed = messagebox.askyesno(
             "Подтверждение",
-            "Вы уверены, что хотите очистить график и таблицу?\n\nДействие нельзя будет отменить.",
+            warning,
             parent=self
         )
         if not confirmed:
             return
+        if running_before_reset:
+            if not self.controller.stop():
+                self._set_status("Сброс отменён: поток опроса ещё завершается, повторите через несколько секунд.", logging.ERROR)
+                self._update_action_buttons()
+                return
+            self._acquisition_paused = False
+            self._update_action_buttons()
+        self.controller.drain_snapshots()
         self.plotter.clear()
         self._session_started_at = None
         self._baseline_mass = None
         self._baseline_mass_timestamp = None
         self._baseline_mass_samples.clear()
+        self._mass_correction_segments.clear()
         if hasattr(self, "measurements_table"):
             for item_id in self.measurements_table.get_children():
                 self._table_timestamp_map.pop(item_id, None)
                 self.measurements_table.delete(item_id)
-        self._reset_readouts()
-        self._set_status("График и таблица очищены.")
+        self._reset_readouts(preserve_live_mass_correction=True)
+        self._mass_correction_enabled = preserved_correction_enabled
+        self._mass_correction_offset = preserved_correction_offset
+        self._mass_correction_start_timestamp = preserved_correction_start_timestamp
+        status = "График и таблица очищены."
+        if self._mass_correction_enabled and abs(self._mass_correction_offset) > 1e-9:
+            status += f" Коррекция массы сохранена: {self._mass_correction_offset:+.3f} г."
+        if running_before_reset:
+            status += " Опрос остановлен, COM-порты освобождены."
+        self._set_status(status)
 
     def export_with_default_format(self) -> None:
         self.export_measurements(default_ext=".csv")
@@ -2622,8 +2885,14 @@ class LabForgeApp(tk.Tk):
                 return
 
             if self.controller.running:
-                self.controller.stop()
-            self._load_records_into_ui(records)
+                if not self.controller.stop():
+                    self._set_status("Импорт отложен: поток опроса ещё завершается.", logging.ERROR)
+                    return
+            self._load_records_into_ui(
+                records,
+                preserve_live_mass_correction=True,
+                materialize_live_mass_correction=True,
+            )
 
             self._set_status(
                 f"Импортировано {len(records)} записей из {path.name}", logging.INFO
@@ -2806,6 +3075,7 @@ class LabForgeApp(tk.Tk):
     def _cut_records_by_time(self, start_raw: str, end_raw: str, *, axis_key: str, smooth: bool) -> int:
         if not self.measurement_records:
             return 0
+        self._capture_undo_snapshot("Вырезка интервала")
         preserved_baseline_mass = self._baseline_mass
         preserved_baseline_timestamp = self._baseline_mass_timestamp
         try:
@@ -2887,7 +3157,10 @@ class LabForgeApp(tk.Tk):
                     furnace_sv_timestamp=record.furnace_sv_timestamp,
                 )
 
-        self._load_records_into_ui(updated_records)
+        self._load_records_into_ui(
+            updated_records,
+            preserve_live_mass_correction=True,
+        )
         if updated_records and preserved_baseline_mass is not None:
             retained_timestamp = preserved_baseline_timestamp
             if retained_timestamp:
@@ -2901,6 +3174,7 @@ class LabForgeApp(tk.Tk):
                 retained_timestamp,
                 emit_status=False,
             )
+        self._create_action_autosave("Вырезка интервала")
         return len(affected_indices)
 
     def _shift_optional_timestamp(self, raw_timestamp: str | None, delta: timedelta, border: datetime) -> str | None:
@@ -3444,7 +3718,17 @@ class LabForgeApp(tk.Tk):
         button.configure(text="❐" if zoomed else "▢")
 
     def _poll_runtime_queues(self) -> None:
-        for snapshot in self.controller.drain_snapshots():
+        # Адаптивная обработка очереди снапшотов:
+        # маленькие пачки — бережно к UI, большие — быстрее догоняем буфер.
+        snapshots = list(self.controller.drain_snapshots())
+        backlog = len(snapshots)
+        if backlog > 900:
+            max_per_tick = 400
+        elif backlog > 300:
+            max_per_tick = 240
+        else:
+            max_per_tick = 120
+        for snapshot in snapshots[:max_per_tick]:
             self._apply_snapshot(snapshot)
 
         while True:
@@ -3455,6 +3739,7 @@ class LabForgeApp(tk.Tk):
             else:
                 self._append_log_line(message)
 
+        self._update_sensor_alarm_state()
         self.after(120, self._poll_runtime_queues)
 
     def _apply_snapshot(self, snapshot: AcquisitionSnapshot) -> None:
@@ -3462,18 +3747,21 @@ class LabForgeApp(tk.Tk):
         prev_furnace_connected = self.last_furnace_connected
         self.last_scale_connected = snapshot.scale_connected
         self.last_furnace_connected = snapshot.furnace_connected
+        record = self._apply_mass_corrections_to_record(snapshot.record)
+        accepted = self.data_filter.should_accept(record)
         if snapshot.scale_connected:
             self._last_scale_seen_at = time.monotonic()
         if snapshot.furnace_connected:
             self._last_furnace_seen_at = time.monotonic()
-        self._capture_measurement_baseline(snapshot.record)
-        self.plotter.update(snapshot.record)
+        if accepted:
+            self._capture_measurement_baseline(record)
+            self.plotter.update(record)
         self.mass_card.set_value(
-            _format_value(snapshot.record.mass, 3),
+            _format_value(record.mass, 3),
             unit="g",
             subtitle="Текущее значение",
         )
-        self.mass_card.set_secondary(self._measurement_baseline_text(snapshot.record.mass))
+        self.mass_card.set_secondary(self._measurement_baseline_text(record.mass))
         self.temp_card.set_value(
             _format_value(snapshot.record.furnace_pv, 1), unit="°C", subtitle="Камера"
         )
@@ -3485,8 +3773,8 @@ class LabForgeApp(tk.Tk):
         status_main, status_sub = self._status_text(snapshot)
         self.status_card.set_value(status_main, subtitle=status_sub)
         self.time_card.set_value(
-            self._format_elapsed_time(snapshot.record.timestamp),
-            subtitle=self._format_card_timestamp(snapshot.record.timestamp),
+            self._format_elapsed_time(record.timestamp),
+            subtitle=self._format_card_timestamp(record.timestamp),
         )
 
         if snapshot.scale_connected:
@@ -3494,19 +3782,21 @@ class LabForgeApp(tk.Tk):
         if snapshot.furnace_connected:
             self.temp_card.pulse(self.theme_manager.palette.success)
             self.thermocouple_card.pulse(self.theme_manager.palette.warning)
+        self._update_sensor_alarm_state()
 
-        # Проверяем фильтр перед добавлением записи
-        if self.data_filter.should_accept(snapshot.record):
-            self._append_measurement_row(snapshot.record)
-            self.measurement_records.append(snapshot.record)
+        # Фильтрация выполняется до построения графика/таблицы.
+        if accepted:
+            self._append_measurement_row(record, autoscroll=self._table_autoscroll_enabled)
+            with self._measurement_records_lock:
+                self.measurement_records.append(record)
         else:
-            self.logger.debug(f"Запись отфильтрована: {snapshot.record.timestamp}")
+            self.logger.debug(f"Запись отфильтрована: {record.timestamp}")
 
         self.diag_last_sample_var.set(
-            f"Последний сэмпл: масса={_format_value(snapshot.record.mass, 3)} g, PV={_format_value(snapshot.record.furnace_pv, 1)} °C, SV={_format_value(snapshot.record.furnace_sv, 1)} °C"
+            f"Последний сэмпл: масса={_format_value(record.mass, 3)} g, PV={_format_value(record.furnace_pv, 1)} °C, SV={_format_value(record.furnace_sv, 1)} °C"
         )
         self.diag_last_time_var.set(
-            f"Время: {snapshot.record.timestamp.replace('T', ' ')}"
+            f"Время: {record.timestamp.replace('T', ' ')}"
         )
         self.diag_status_var.set(status_sub)
         self._log_connection_transitions(
@@ -3517,46 +3807,109 @@ class LabForgeApp(tk.Tk):
         self._set_status("Измерение выполняется.", emit_log=False)
         self._update_action_buttons()
 
+    def _apply_mass_corrections_to_record(self, record: MeasurementRecord) -> MeasurementRecord:
+        if record.mass is None:
+            return record
+        offset = 0.0
+        for start_timestamp, delta in self._mass_correction_segments:
+            if self._timestamp_at_or_after(record.timestamp, start_timestamp):
+                offset += delta
+        if self._mass_correction_enabled:
+            offset += float(self._mass_correction_offset)
+        if offset == 0.0:
+            return record
+        return dataclasses.replace(record, mass=float(record.mass) + offset)
+
+    def _timestamp_at_or_after(self, timestamp: str | None, start_timestamp: str | None) -> bool:
+        if not timestamp or not start_timestamp:
+            return False
+        current = coerce_timestamp(timestamp)
+        start = coerce_timestamp(start_timestamp)
+        if current is None or start is None:
+            return timestamp >= start_timestamp
+        return current >= start
+
     def _append_measurement_row(self, record, *, autoscroll: bool = True) -> None:
         if not hasattr(self, "measurements_table"):
             return
+        top, bottom = self.measurements_table.yview()
+        was_at_bottom = bottom >= 0.995
+        with self._measurement_records_lock:
+            row_number = len(self.measurement_records) + 1
         item_id = self.measurements_table.insert(
             "",
             "end",
             values=(
-                len(self.measurement_records) + 1,
+                row_number,
                 self._format_table_timestamp(record.timestamp),
+                self._format_table_elapsed_seconds(record.timestamp),
                 _format_value(record.mass, 3),
                 _format_value(record.furnace_pv, 1),
                 _format_value(record.furnace_sv, 1),
             ),
         )
         self._table_timestamp_map[item_id] = record.timestamp
-        if autoscroll:
-            children = self.measurements_table.get_children()
-            if children:
-                self.measurements_table.see(children[-1])
+        self._table_autoscroll_enabled = was_at_bottom
+        if autoscroll and was_at_bottom:
+            self.measurements_table.see(item_id)
+        elif not was_at_bottom:
+            # Пользователь листает историю: удерживаем viewport.
+            self.measurements_table.yview_moveto(top)
 
-    def _clear_loaded_measurements(self) -> None:
-        self.measurement_records.clear()
+    def _update_sensor_alarm_state(self) -> None:
+        if not self.controller.running:
+            self.mass_card.set_alert_state(False)
+            self.temp_card.set_alert_state(False)
+            self.thermocouple_card.set_alert_state(False)
+            return
+        now = time.monotonic()
+        palette = self.theme_manager.palette
+        alert_color = getattr(palette, "error", "#D14343")
+        scale_lost = (now - self._last_scale_seen_at) > self._sensor_alarm_timeout_sec
+        furnace_lost = (now - self._last_furnace_seen_at) > self._sensor_alarm_timeout_sec
+        self.mass_card.set_alert_state(scale_lost, color=alert_color)
+        self.temp_card.set_alert_state(furnace_lost, color=alert_color)
+        self.thermocouple_card.set_alert_state(furnace_lost, color=alert_color)
+
+    def _clear_loaded_measurements(self, *, preserve_live_mass_correction: bool = False) -> None:
+        with self._measurement_records_lock:
+            self.measurement_records.clear()
         self.plotter.clear()
         self._table_timestamp_map.clear()
         self._baseline_mass = None
         self._baseline_mass_timestamp = None
         self._baseline_mass_samples.clear()
+        self._mass_correction_segments.clear()
+        if not preserve_live_mass_correction:
+            self._mass_correction_enabled = False
+            self._mass_correction_offset = 0.0
+            self._mass_correction_start_timestamp = None
         self._session_started_at = None
         if hasattr(self, "measurements_table"):
             for item_id in self.measurements_table.get_children():
                 self.measurements_table.delete(item_id)
 
-    def _load_records_into_ui(self, records: list[MeasurementRecord]) -> None:
-        self._clear_loaded_measurements()
+    def _load_records_into_ui(
+        self,
+        records: list[MeasurementRecord],
+        *,
+        preserve_live_mass_correction: bool = False,
+        materialize_live_mass_correction: bool = False,
+    ) -> None:
+        self._clear_loaded_measurements(
+            preserve_live_mass_correction=preserve_live_mass_correction
+        )
         if not records:
             return
         records = sorted(
             records,
             key=lambda record: coerce_timestamp(record.timestamp) or datetime.max,
         )
+        if preserve_live_mass_correction and materialize_live_mass_correction:
+            records = [
+                self._apply_mass_corrections_to_record(record)
+                for record in records
+            ]
 
         # Устанавливаем время начала сессии из первой записи
         if records:
@@ -3566,8 +3919,10 @@ class LabForgeApp(tk.Tk):
                 self.logger.info(f"Session started at: {self._session_started_at}")
 
         self.measurements_table.configure(height=min(24, max(8, len(records))))
+        with self._measurement_records_lock:
+            for record in records:
+                self.measurement_records.append(record)
         for record in records:
-            self.measurement_records.append(record)
             self._append_measurement_row(record, autoscroll=False)
         self.plotter.extend(records)
         last_children = self.measurements_table.get_children()
@@ -4207,6 +4562,7 @@ class LabForgeApp(tk.Tk):
             self.config_data.app.theme = self._get_str("app.theme").lower()
             self.config_data.app.csv_path = self._get_str("app.csv_path")
             self.config_data.app.log_path = self._get_str("app.log_path")
+            self.config_data.app.session_save_format = self._get_str("app.session_save_format").lower()
             self.config_data.app.enable_file_logging = self._get_bool(
                 "app.enable_file_logging"
             )
@@ -4241,6 +4597,7 @@ class LabForgeApp(tk.Tk):
         if bool(self.autosave_settings_var.get()):
             self._update_settings_control_states()
             return
+        self._capture_undo_snapshot("Изменение настроек")
         before = dataclasses.asdict(self.config_data)
         if not self._commit_settings_to_config(show_errors=True):
             return
@@ -4259,6 +4616,7 @@ class LabForgeApp(tk.Tk):
         self.diag_status_var.set("Настройки сохранены.")
         self._log_settings_changes(before, dataclasses.asdict(self.config_data))
         self._update_settings_control_states()
+        self._create_action_autosave("Изменение настроек")
 
     def reset_default_settings(self) -> None:
         self._suspend_settings_autosave = True
@@ -4478,6 +4836,10 @@ class LabForgeApp(tk.Tk):
         self._set_plot_button_selected(
             self.calc_dtg_button, self.plotter.view_mode == LivePlotter.VIEW_DTG
         )
+        if hasattr(self, "calc_dtg_abs_button"):
+            self._set_plot_button_selected(
+                self.calc_dtg_abs_button, self.plotter.dtg_abs_enabled
+            )
         self._set_plot_button_selected(
             self.calc_normalize_button, self.plotter.normalization_enabled
         )
@@ -4499,6 +4861,15 @@ class LabForgeApp(tk.Tk):
         self._set_plot_button_selected(
             self.calc_stage_button, self.plotter.stage_analysis_enabled
         )
+
+    def sync_plot_controls(self) -> None:
+        self._update_plot_mode_buttons()
+        self._update_plot_range_buttons()
+        self._update_plot_render_buttons()
+        self._update_plot_time_axis_button()
+        self._update_time_format_button()
+        self._update_calc_buttons()
+        self._refresh_plot_legend()
 
     def set_plot_mode_combined(self) -> None:
         self.plotter.set_view_mode(LivePlotter.VIEW_COMBINED)
@@ -4591,6 +4962,16 @@ class LabForgeApp(tk.Tk):
             emit_log=False,
         )
 
+    def toggle_calc_dtg_abs(self) -> None:
+        enabled = self.plotter.toggle_dtg_abs()
+        self._update_calc_buttons()
+        self._set_status(
+            "DTG отображается по модулю вверх."
+            if enabled
+            else "DTG отображается со знаком.",
+            emit_log=False,
+        )
+
     def open_noise_reduction_menu(self) -> None:
         window = tk.Toplevel(self)
         window.title("Шумоподавление")
@@ -4679,6 +5060,9 @@ class LabForgeApp(tk.Tk):
         self.plotter.set_view_mode(LivePlotter.VIEW_DTG)
         if not self.plotter.smooth_enabled:
             self.plotter.toggle_smoothing()
+        if not self.plotter.dtg_abs_enabled:
+            self.plotter.toggle_dtg_abs()
+        self._update_plot_render_buttons()
         self._update_plot_mode_buttons()
         self._refresh_plot_legend()
         self._update_calc_buttons()
@@ -5637,6 +6021,21 @@ class LabForgeApp(tk.Tk):
             value = value[:-3]
         return value + self._table_time_suffix_label()
 
+    def _table_elapsed_seconds(self, raw_timestamp: str) -> float | None:
+        dt = coerce_timestamp(raw_timestamp)
+        if dt is None:
+            return None
+        start_dt = coerce_timestamp(self._session_started_at) if self._session_started_at else None
+        if start_dt is None:
+            return 0.0
+        return max(0.0, (dt - start_dt).total_seconds())
+
+    def _format_table_elapsed_seconds(self, raw_timestamp: str) -> str:
+        seconds = self._table_elapsed_seconds(raw_timestamp)
+        if seconds is None:
+            return ""
+        return f"{seconds:.3f}"
+
     def _refresh_table_timestamps(self) -> None:
         if not hasattr(self, "measurements_table"):
             return
@@ -5654,6 +6053,8 @@ class LabForgeApp(tk.Tk):
                 continue
             timestamp_index = self.table_column_order.index("timestamp")
             values[timestamp_index] = self._format_table_timestamp(raw_timestamp)
+            seconds_index = self.table_column_order.index("elapsed_seconds")
+            values[seconds_index] = self._format_table_elapsed_seconds(raw_timestamp)
             self.measurements_table.item(item_id, values=values)
 
     def _format_card_timestamp(self, raw_timestamp: str) -> str:
@@ -5698,6 +6099,11 @@ class LabForgeApp(tk.Tk):
 
     def sync_measurement_baseline(self) -> None:
         if not self.measurement_records:
+            messagebox.showwarning(
+                "Синхронизация массы",
+                "Пока нет записей измерений. Запустите опрос и дождитесь хотя бы одной точки.",
+                parent=self,
+            )
             self._set_status("Нет данных для синхронизации начальной точки.", logging.WARNING)
             return
         self.open_mass_sync_dialog()
@@ -5709,6 +6115,11 @@ class LabForgeApp(tk.Tk):
         first_record = next((record for record in self.measurement_records if record.mass is not None), None)
         last_record = next((record for record in reversed(self.measurement_records) if record.mass is not None), None)
         if first_record is None or last_record is None:
+            messagebox.showwarning(
+                "Синхронизация массы",
+                "Записи есть, но в них пока нет массы. Проверьте весы или дождитесь первой точки массы.",
+                parent=self,
+            )
             self._set_status("Нет доступной массы для синхронизации.", logging.WARNING)
             return
         window = tk.Toplevel(self)
@@ -5716,48 +6127,64 @@ class LabForgeApp(tk.Tk):
         window.transient(self)
         window.grab_set()
         window.protocol("WM_DELETE_WINDOW", lambda: (self.plotter.cancel_interactive_pick(), window.destroy()))
-        window.geometry(f"{int(620 * self.ui_scale)}x{int(420 * self.ui_scale)}")
+        window.geometry(f"{int(760 * self.ui_scale)}x{int(600 * self.ui_scale)}")
         outer = ttk.Frame(window, style="Card.TFrame", padding=self._pad(16, 16))
         outer.pack(fill="both", expand=True)
         ttk.Label(outer, text="Синхронизация начальной массы", style="CardTitle.TLabel").pack(anchor="w")
         default_record = first_record
-        picked_value_var = tk.StringVar(value=_format_value(default_record.mass, 3))
-        picked_timestamp_var = tk.StringVar(value=default_record.timestamp)
-        picked_source_var = tk.StringVar(value="Первая точка")
+        baseline_value_var = tk.StringVar(value=_format_value(default_record.mass, 3))
+        baseline_timestamp_var = tk.StringVar(value=default_record.timestamp)
+        baseline_source_var = tk.StringVar(value="Первая точка")
+        correction_value_var = tk.StringVar(value="")
+        correction_timestamp_var = tk.StringVar(value=last_record.timestamp)
+        correction_source_var = tk.StringVar(value="Текущая точка")
+        correction_enabled_var = tk.BooleanVar(value=False)
         ttk.Label(
             outer,
-            text="Укажите массу вручную или выберите точку на графике.",
+            text="Первая вкладка задаёт начальную точку расчётов. Вторая включает отдельную коррекцию на случай сброса тары или потери массы на весах.",
             style="CardText.TLabel",
-            wraplength=int(420 * self.ui_scale),
+            wraplength=int(640 * self.ui_scale),
             justify="left",
         ).pack(anchor="w", pady=(self._pad_y(6), self._pad_y(10)))
-        form = ttk.Frame(outer, style="Card.TFrame")
-        form.pack(fill="x")
-        ttk.Label(form, text="Масса", style="CardText.TLabel").grid(row=0, column=0, sticky="w", pady=(0, self._pad_y(8)))
-        ttk.Entry(form, textvariable=picked_value_var).grid(row=0, column=1, sticky="ew", pady=(0, self._pad_y(8)))
-        ttk.Label(form, text="Первая точка", style="CardText.TLabel").grid(row=1, column=0, sticky="w", pady=(0, self._pad_y(6)))
-        ttk.Label(form, text=f"{_format_value(first_record.mass, 3)} г | {self._format_card_timestamp(first_record.timestamp).replace('Текущее: ', '')}", style="CardText.TLabel").grid(row=1, column=1, sticky="w", pady=(0, self._pad_y(6)))
-        ttk.Label(form, text="Текущая точка", style="CardText.TLabel").grid(row=2, column=0, sticky="w", pady=(0, self._pad_y(6)))
-        ttk.Label(form, text=f"{_format_value(last_record.mass, 3)} г | {self._format_card_timestamp(last_record.timestamp).replace('Текущее: ', '')}", style="CardText.TLabel").grid(row=2, column=1, sticky="w", pady=(0, self._pad_y(6)))
-        ttk.Label(form, text="Источник", style="CardText.TLabel").grid(row=3, column=0, sticky="w", pady=(0, self._pad_y(6)))
-        ttk.Label(form, textvariable=picked_source_var, style="CardText.TLabel").grid(row=3, column=1, sticky="w", pady=(0, self._pad_y(6)))
-        form.grid_columnconfigure(1, weight=1)
+        notebook = ttk.Notebook(outer)
+        notebook.pack(fill="both", expand=True)
+        baseline_tab = ttk.Frame(notebook, style="Card.TFrame", padding=self._pad(12, 12))
+        correction_tab = ttk.Frame(notebook, style="Card.TFrame", padding=self._pad(12, 12))
+        notebook.add(baseline_tab, text="Начальная точка")
+        notebook.add(correction_tab, text="Корректировка")
 
-        def use_record(record: MeasurementRecord, source_label: str) -> None:
+        def use_record(
+            record: MeasurementRecord,
+            source_label: str,
+            *,
+            target: str,
+            keep_value: bool = False,
+        ) -> None:
             if record.mass is None:
                 return
-            picked_value_var.set(_format_value(record.mass, 3))
-            picked_timestamp_var.set(record.timestamp)
-            picked_source_var.set(source_label)
+            if target == "baseline":
+                if not keep_value:
+                    baseline_value_var.set(_format_value(record.mass, 3))
+                baseline_timestamp_var.set(record.timestamp)
+                baseline_source_var.set(source_label)
+            else:
+                if not keep_value:
+                    correction_value_var.set(_format_value(record.mass, 3))
+                correction_timestamp_var.set(record.timestamp)
+                correction_source_var.set(source_label)
 
         def finish_graph_pick(payload: dict[str, object]) -> None:
             mass_value = payload.get("mass")
             timestamp = payload.get("timestamp")
             if mass_value is None or timestamp is None:
                 return
-            picked_value_var.set(_format_value(float(mass_value), 3))
-            picked_timestamp_var.set(str(timestamp))
-            picked_source_var.set("Точка с графика")
+            if notebook.index(notebook.select()) == 0:
+                baseline_value_var.set(_format_value(float(mass_value), 3))
+                baseline_timestamp_var.set(str(timestamp))
+                baseline_source_var.set("Точка с графика")
+            else:
+                correction_timestamp_var.set(str(timestamp))
+                correction_source_var.set("Точка с графика")
             try:
                 window.lift()
                 window.grab_set()
@@ -5767,29 +6194,154 @@ class LabForgeApp(tk.Tk):
 
         def start_graph_pick() -> None:
             self.plotter.begin_point_pick(finish_graph_pick)
-            picked_source_var.set("Выбор на графике...")
+            if notebook.index(notebook.select()) == 0:
+                baseline_source_var.set("Выбор на графике...")
+            else:
+                correction_source_var.set("Выбор на графике...")
             try:
                 window.grab_release()
                 self.focus_force()
             except Exception:
                 pass
 
-        quick = ttk.Frame(outer, style="Card.TFrame")
+        baseline_form = ttk.Frame(baseline_tab, style="Card.TFrame")
+        baseline_form.pack(fill="x")
+        ttk.Label(baseline_form, text="Начальная масса", style="CardText.TLabel").grid(row=0, column=0, sticky="w", pady=(0, self._pad_y(8)))
+        ttk.Entry(baseline_form, textvariable=baseline_value_var).grid(row=0, column=1, sticky="ew", pady=(0, self._pad_y(8)))
+        ttk.Label(baseline_form, text="Первая точка", style="CardText.TLabel").grid(row=1, column=0, sticky="w", pady=(0, self._pad_y(6)))
+        ttk.Label(baseline_form, text=f"{_format_value(first_record.mass, 3)} г | {self._format_card_timestamp(first_record.timestamp).replace('Текущее: ', '')}", style="CardText.TLabel").grid(row=1, column=1, sticky="w", pady=(0, self._pad_y(6)))
+        ttk.Label(baseline_form, text="Текущая точка", style="CardText.TLabel").grid(row=2, column=0, sticky="w", pady=(0, self._pad_y(6)))
+        ttk.Label(baseline_form, text=f"{_format_value(last_record.mass, 3)} г | {self._format_card_timestamp(last_record.timestamp).replace('Текущее: ', '')}", style="CardText.TLabel").grid(row=2, column=1, sticky="w", pady=(0, self._pad_y(6)))
+        ttk.Label(baseline_form, text="Источник", style="CardText.TLabel").grid(row=3, column=0, sticky="w", pady=(0, self._pad_y(6)))
+        ttk.Label(baseline_form, textvariable=baseline_source_var, style="CardText.TLabel").grid(row=3, column=1, sticky="w", pady=(0, self._pad_y(6)))
+        baseline_form.grid_columnconfigure(1, weight=1)
+
+        quick = ttk.Frame(baseline_tab, style="Card.TFrame")
         quick.pack(fill="x", pady=(self._pad_y(10), 0))
         for idx in range(3):
             quick.grid_columnconfigure(idx, weight=1)
-        ttk.Button(quick, text="Взять первую", style="Soft.TButton", command=lambda: use_record(first_record, "Первая точка")).grid(row=0, column=0, sticky="ew", padx=(0, self._pad_x(6)))
-        ttk.Button(quick, text="Взять текущую", style="Soft.TButton", command=lambda: use_record(last_record, "Текущая точка")).grid(row=0, column=1, sticky="ew", padx=self._pad_pair(3))
+        ttk.Button(quick, text="Взять первую", style="Soft.TButton", command=lambda: use_record(first_record, "Первая точка", target="baseline")).grid(row=0, column=0, sticky="ew", padx=(0, self._pad_x(6)))
+        ttk.Button(quick, text="Взять текущую", style="Soft.TButton", command=lambda: use_record(last_record, "Текущая точка", target="baseline")).grid(row=0, column=1, sticky="ew", padx=self._pad_pair(3))
         ttk.Button(quick, text="Режим курсора", style="Soft.TButton", command=start_graph_pick).grid(row=0, column=2, sticky="ew", padx=(self._pad_x(6), 0))
+
+        correction_box = ttk.Frame(correction_tab, style="CardAlt.TFrame", padding=self._pad(10, 8))
+        correction_box.pack(fill="x")
+        ttk.Checkbutton(
+            correction_box,
+            text="Включить корректировку массы после сброса тары/перезапуска весов",
+            variable=correction_enabled_var,
+            style="Card.TCheckbutton",
+        ).pack(anchor="w")
+        ttk.Label(
+            correction_box,
+            text=(
+                "Введите то значение массы, которое уже должно отображаться в программе на выбранной точке. "
+                "Программа сама посчитает разницу между сырым значением весов и нужным итогом, "
+                "запомнит её и будет применять ко всем следующим данным."
+            ),
+            style="CardText.TLabel",
+            wraplength=int(640 * self.ui_scale),
+            justify="left",
+        ).pack(anchor="w", pady=(self._pad_y(4), 0))
+
+        correction_form = ttk.Frame(correction_tab, style="Card.TFrame")
+        correction_form.pack(fill="x", pady=(self._pad_y(10), 0))
+        ttk.Label(correction_form, text="Нужное итоговое значение", style="CardText.TLabel").grid(row=0, column=0, sticky="w", pady=(0, self._pad_y(8)))
+        ttk.Entry(correction_form, textvariable=correction_value_var).grid(row=0, column=1, sticky="ew", pady=(0, self._pad_y(8)))
+        ttk.Label(correction_form, text="Сырое значение весов", style="CardText.TLabel").grid(row=1, column=0, sticky="w", pady=(0, self._pad_y(6)))
+        ttk.Label(correction_form, text=f"{_format_value(last_record.mass, 3)} г | {self._format_card_timestamp(last_record.timestamp).replace('Текущее: ', '')}", style="CardText.TLabel").grid(row=1, column=1, sticky="w", pady=(0, self._pad_y(6)))
+        ttk.Label(correction_form, text="Источник", style="CardText.TLabel").grid(row=2, column=0, sticky="w", pady=(0, self._pad_y(6)))
+        ttk.Label(correction_form, textvariable=correction_source_var, style="CardText.TLabel").grid(row=2, column=1, sticky="w", pady=(0, self._pad_y(6)))
+        ttk.Label(correction_form, text="Что будет показываться", style="CardText.TLabel").grid(row=3, column=0, sticky="w", pady=(0, self._pad_y(6)))
+        correction_preview_var = tk.StringVar(value="--")
+        ttk.Label(correction_form, textvariable=correction_preview_var, style="CardText.TLabel").grid(row=3, column=1, sticky="w", pady=(0, self._pad_y(6)))
+        correction_form.grid_columnconfigure(1, weight=1)
+
+        def refresh_correction_preview(*_args) -> None:
+            record = self._find_mass_record_at_or_after(correction_timestamp_var.get().strip() or last_record.timestamp)
+            if record is None or record.mass is None:
+                correction_preview_var.set("--")
+                return
+            if not correction_enabled_var.get():
+                correction_preview_var.set("Коррекция выключена")
+                return
+            try:
+                real_mass = float(str(correction_value_var.get()).replace(",", "."))
+            except ValueError:
+                correction_preview_var.set("Введите массу")
+                return
+            preview = real_mass
+            raw_mass = float(record.mass)
+            delta = preview - raw_mass
+            sign_text = "прибавить" if delta >= 0 else "вычесть"
+            correction_preview_var.set(
+                f"{preview:.3f} г ({raw_mass:.3f} г, {sign_text} {abs(delta):.3f} г)"
+            )
+
+        correction_value_var.trace_add("write", refresh_correction_preview)
+        correction_enabled_var.trace_add("write", refresh_correction_preview)
+        correction_timestamp_var.trace_add("write", refresh_correction_preview)
+        refresh_correction_preview()
+
+        recalc_quick = ttk.Frame(correction_tab, style="Card.TFrame")
+        recalc_quick.pack(fill="x", pady=(self._pad_y(8), 0))
+        for idx in range(3):
+            recalc_quick.grid_columnconfigure(idx, weight=1)
+        ttk.Button(
+            recalc_quick,
+            text="От первой точки",
+            style="Soft.TButton",
+            command=lambda: (
+                correction_enabled_var.set(True),
+                use_record(first_record, "Первая точка", target="correction", keep_value=True),
+                refresh_correction_preview(),
+            ),
+        ).grid(row=0, column=0, sticky="ew", padx=(0, self._pad_x(6)))
+        ttk.Button(
+            recalc_quick,
+            text="От текущей точки",
+            style="Soft.TButton",
+            command=lambda: (
+                correction_enabled_var.set(True),
+                use_record(last_record, "Текущая точка", target="correction", keep_value=True),
+                refresh_correction_preview(),
+            ),
+        ).grid(row=0, column=1, sticky="ew", padx=self._pad_pair(3))
+        ttk.Button(
+            recalc_quick,
+            text="Точка с графика",
+            style="Soft.TButton",
+            command=lambda: (notebook.select(correction_tab), start_graph_pick()),
+        ).grid(row=0, column=2, sticky="ew", padx=(self._pad_x(6), 0))
 
         def apply_sync() -> None:
             try:
-                baseline_value = float(str(picked_value_var.get()).replace(",", "."))
+                baseline_value = float(str(baseline_value_var.get()).replace(",", "."))
             except ValueError:
-                messagebox.showwarning("Синхронизация массы", "Введите корректное число массы.", parent=window)
+                messagebox.showwarning("Синхронизация массы", "Введите корректное число начальной массы.", parent=window)
                 return
-            baseline_timestamp = picked_timestamp_var.get().strip() or first_record.timestamp
-            self._apply_measurement_baseline(baseline_value, baseline_timestamp, emit_status=True)
+            baseline_timestamp = baseline_timestamp_var.get().strip() or first_record.timestamp
+            correction_value: float | None = None
+            if correction_enabled_var.get():
+                try:
+                    correction_value = float(str(correction_value_var.get()).replace(",", "."))
+                except ValueError:
+                    messagebox.showwarning("Синхронизация массы", "Введите корректное число для корректировки массы.", parent=window)
+                    return
+            self._clear_live_mass_correction()
+            self._mass_correction_segments.clear()
+            self._apply_measurement_baseline(baseline_value, baseline_timestamp, emit_status=False)
+            if correction_enabled_var.get():
+                correction_timestamp = correction_timestamp_var.get().strip() or last_record.timestamp
+                self._apply_live_mass_correction(
+                    float(correction_value),
+                    correction_timestamp,
+                    emit_status=False,
+                )
+            else:
+                self._clear_live_mass_correction()
+            self.mass_card.set_secondary(self._measurement_baseline_text(self.measurement_records[-1].mass if self.measurement_records else None))
+            self._set_status("Настройки начальной массы и корректировки применены.", emit_log=False)
             self.plotter.cancel_interactive_pick()
             window.destroy()
 
@@ -5814,7 +6366,262 @@ class LabForgeApp(tk.Tk):
         if emit_status:
             self._set_status("Начальная точка синхронизирована.", emit_log=False)
 
-    def _reset_readouts(self) -> None:
+    def _apply_mass_correction_from_point(
+        self,
+        real_mass: float,
+        start_timestamp: str,
+        *,
+        emit_status: bool,
+    ) -> None:
+        self._capture_undo_snapshot("Коррекция массы от точки")
+        start_record = self._find_mass_record_at_or_after(start_timestamp)
+        if start_record is None or start_record.mass is None:
+            self._set_status("Не найдена точка массы для пересчёта.", logging.WARNING)
+            return
+        delta = float(real_mass) - float(start_record.mass)
+        if abs(delta) < 1e-9:
+            self._set_status("Пересчёт не нужен: введённая масса совпадает с выбранной точкой.", emit_log=False)
+            return
+        self._mass_correction_segments.append((start_record.timestamp, delta))
+        with self._measurement_records_lock:
+            self.measurement_records = [
+                dataclasses.replace(record, mass=float(record.mass) + delta)
+                if record.mass is not None and self._timestamp_at_or_after(record.timestamp, start_record.timestamp)
+                else record
+                for record in self.measurement_records
+            ]
+        if (
+            self._baseline_mass is not None
+            and self._baseline_mass_timestamp is not None
+            and self._timestamp_at_or_after(self._baseline_mass_timestamp, start_record.timestamp)
+        ):
+            self._baseline_mass = float(self._baseline_mass) + delta
+        self._rebuild_measurement_views()
+        self._create_action_autosave("Коррекция массы от точки")
+        current_mass = self.measurement_records[-1].mass if self.measurement_records else None
+        self.mass_card.set_secondary(self._measurement_baseline_text(current_mass))
+        if emit_status:
+            self._set_status(
+                f"Масса пересчитана с выбранной точки: смещение {delta:+.3f} г.",
+                emit_log=False,
+            )
+
+    def _apply_live_mass_correction(
+        self,
+        real_mass: float,
+        start_timestamp: str,
+        *,
+        emit_status: bool,
+    ) -> None:
+        self._capture_undo_snapshot("Живая корректировка массы")
+        start_record = self._find_mass_record_at_or_after(start_timestamp)
+        if start_record is None or start_record.mass is None:
+            self._set_status("Не найдена точка массы для корректировки.", logging.WARNING)
+            return
+        delta = float(real_mass) - float(start_record.mass)
+        self._mass_correction_enabled = True
+        self._mass_correction_offset = delta
+        self._mass_correction_start_timestamp = start_record.timestamp
+        with self._measurement_records_lock:
+            self.measurement_records = [
+                dataclasses.replace(record, mass=float(record.mass) + delta)
+                if record.mass is not None and self._timestamp_at_or_after(record.timestamp, start_record.timestamp)
+                else record
+                for record in self.measurement_records
+            ]
+        if (
+            self._baseline_mass is not None
+            and self._baseline_mass_timestamp is not None
+            and self._timestamp_at_or_after(self._baseline_mass_timestamp, start_record.timestamp)
+        ):
+            self._baseline_mass = float(self._baseline_mass) + delta
+        self._rebuild_measurement_views()
+        self._create_action_autosave("Живая корректировка массы")
+        if emit_status:
+            self._set_status(
+                f"Живая корректировка массы включена: сырое {_format_value(start_record.mass, 3)} г -> итоговое {real_mass:.3f} г, смещение {delta:+.3f} г.",
+                emit_log=False,
+            )
+
+    def _clear_live_mass_correction(self) -> None:
+        self._capture_undo_snapshot("Сброс живой корректировки массы")
+        if not self._mass_correction_enabled:
+            self._mass_correction_offset = 0.0
+            self._mass_correction_start_timestamp = None
+            return
+        delta = float(self._mass_correction_offset)
+        start_timestamp = self._mass_correction_start_timestamp
+        if start_timestamp:
+            with self._measurement_records_lock:
+                self.measurement_records = [
+                    dataclasses.replace(record, mass=float(record.mass) - delta)
+                    if record.mass is not None and self._timestamp_at_or_after(record.timestamp, start_timestamp)
+                    else record
+                    for record in self.measurement_records
+                ]
+            if (
+                self._baseline_mass is not None
+                and self._baseline_mass_timestamp is not None
+                and self._timestamp_at_or_after(self._baseline_mass_timestamp, start_timestamp)
+            ):
+                self._baseline_mass = float(self._baseline_mass) - delta
+            self._rebuild_measurement_views()
+        self._mass_correction_enabled = False
+        self._mass_correction_offset = 0.0
+        self._mass_correction_start_timestamp = None
+        self._create_action_autosave("Сброс живой корректировки массы")
+
+    def _capture_undo_snapshot(self, reason: str) -> None:
+        snapshot = {
+            "reason": reason,
+            "records": [dataclasses.replace(record) for record in self.measurement_records],
+            "baseline_mass": self._baseline_mass,
+            "baseline_mass_timestamp": self._baseline_mass_timestamp,
+            "mass_correction_segments": list(self._mass_correction_segments),
+            "mass_correction_enabled": self._mass_correction_enabled,
+            "mass_correction_offset": self._mass_correction_offset,
+            "mass_correction_start_timestamp": self._mass_correction_start_timestamp,
+            "settings": dataclasses.asdict(self.config_data),
+        }
+        self._undo_stack.append(snapshot)
+        if len(self._undo_stack) > self._history_limit:
+            self._undo_stack = self._undo_stack[-self._history_limit :]
+        self._redo_stack.clear()
+        self._last_action_reason = reason
+        self._update_undo_redo_buttons()
+
+    def _restore_snapshot(self, snapshot: dict[str, object]) -> None:
+        records = snapshot.get("records", [])
+        if isinstance(records, list):
+            self._load_records_into_ui(
+                records,
+                preserve_live_mass_correction=False,
+                materialize_live_mass_correction=False,
+            )
+        self._baseline_mass = snapshot.get("baseline_mass")
+        self._baseline_mass_timestamp = snapshot.get("baseline_mass_timestamp")
+        self._mass_correction_segments = list(snapshot.get("mass_correction_segments", []))
+        self._mass_correction_enabled = bool(snapshot.get("mass_correction_enabled", False))
+        self._mass_correction_offset = float(snapshot.get("mass_correction_offset", 0.0))
+        self._mass_correction_start_timestamp = snapshot.get("mass_correction_start_timestamp")
+        settings = snapshot.get("settings")
+        if isinstance(settings, dict):
+            try:
+                self.config_data = AppConfig.from_dict(settings)
+            except Exception:
+                pass
+        current_mass = self.measurement_records[-1].mass if self.measurement_records else None
+        self.mass_card.set_secondary(self._measurement_baseline_text(current_mass))
+        self._update_settings_control_states()
+
+    def undo_last_action(self) -> None:
+        if not self._undo_stack:
+            self._set_status("Нет действий для отката.", logging.WARNING)
+            return
+        current_state = {
+            "records": [dataclasses.replace(record) for record in self.measurement_records],
+            "baseline_mass": self._baseline_mass,
+            "baseline_mass_timestamp": self._baseline_mass_timestamp,
+            "mass_correction_segments": list(self._mass_correction_segments),
+            "mass_correction_enabled": self._mass_correction_enabled,
+            "mass_correction_offset": self._mass_correction_offset,
+            "mass_correction_start_timestamp": self._mass_correction_start_timestamp,
+            "settings": dataclasses.asdict(self.config_data),
+        }
+        snapshot = self._undo_stack.pop()
+        self._redo_stack.append(current_state)
+        if len(self._redo_stack) > self._history_limit:
+            self._redo_stack = self._redo_stack[-self._history_limit :]
+        self._restore_snapshot(snapshot)
+        self._last_action_reason = f"Откат: {snapshot.get('reason', 'действие')}"
+        self._create_action_autosave("undo")
+        self._update_undo_redo_buttons()
+        self._set_status("Выполнен откат действия.", emit_log=False)
+
+    def redo_last_action(self) -> None:
+        if not self._redo_stack:
+            self._set_status("Нет действий для возврата.", logging.WARNING)
+            return
+        current_state = {
+            "records": [dataclasses.replace(record) for record in self.measurement_records],
+            "baseline_mass": self._baseline_mass,
+            "baseline_mass_timestamp": self._baseline_mass_timestamp,
+            "mass_correction_segments": list(self._mass_correction_segments),
+            "mass_correction_enabled": self._mass_correction_enabled,
+            "mass_correction_offset": self._mass_correction_offset,
+            "mass_correction_start_timestamp": self._mass_correction_start_timestamp,
+            "settings": dataclasses.asdict(self.config_data),
+        }
+        snapshot = self._redo_stack.pop()
+        self._undo_stack.append(current_state)
+        if len(self._undo_stack) > self._history_limit:
+            self._undo_stack = self._undo_stack[-self._history_limit :]
+        self._restore_snapshot(snapshot)
+        self._last_action_reason = f"Повтор: {snapshot.get('reason', 'действие')}"
+        self._create_action_autosave("redo")
+        self._update_undo_redo_buttons()
+        self._set_status("Выполнен возврат отката.", emit_log=False)
+
+    def _update_undo_redo_buttons(self) -> None:
+        if hasattr(self, "undo_button"):
+            self.undo_button.configure(state=("normal" if self._undo_stack else "disabled"))
+        if hasattr(self, "redo_button"):
+            self.redo_button.configure(state=("normal" if self._redo_stack else "disabled"))
+        if hasattr(self, "last_action_label"):
+            self.last_action_label.configure(text=f"Шаг: {self._last_action_reason}")
+
+    def _create_action_autosave(self, action_name: str = "ui_action") -> None:
+        try:
+            autosave_action_session_data(self, action_name=action_name)
+            interval = float(getattr(self, "_autosave_interval_seconds", 60.0))
+            self._autosave_next_ts = time.monotonic() + max(5.0, interval)
+        except Exception:
+            self.logger.exception("Не удалось выполнить action-autosave")
+
+    def _find_mass_record_at_or_after(self, timestamp: str) -> MeasurementRecord | None:
+        records = [record for record in self.measurement_records if record.mass is not None]
+        if not records:
+            return None
+        target = coerce_timestamp(timestamp)
+        if target is None:
+            return next((record for record in records if record.timestamp == timestamp), records[0])
+        dated_records = [
+            (record, coerce_timestamp(record.timestamp))
+            for record in records
+        ]
+        future_records = [
+            (record, dt)
+            for record, dt in dated_records
+            if dt is not None and dt >= target
+        ]
+        if future_records:
+            return min(future_records, key=lambda item: item[1])[0]
+        return max(
+            (item for item in dated_records if item[1] is not None),
+            key=lambda item: item[1],
+            default=(records[-1], None),
+        )[0]
+
+    def _rebuild_measurement_views(self) -> None:
+        with self._measurement_records_lock:
+            records_snapshot = list(self.measurement_records)
+        self.plotter.clear()
+        self._table_timestamp_map.clear()
+        if hasattr(self, "measurements_table"):
+            for item_id in self.measurements_table.get_children():
+                self.measurements_table.delete(item_id)
+            self.measurements_table.configure(
+                height=min(24, max(8, len(records_snapshot)))
+            )
+        for record in records_snapshot:
+            self._append_measurement_row(record, autoscroll=False)
+        self.plotter.extend(records_snapshot)
+        self.data_filter.reset()
+        last_children = self.measurements_table.get_children() if hasattr(self, "measurements_table") else ()
+        if last_children:
+            self.measurements_table.see(last_children[-1])
+
+    def _reset_readouts(self, *, preserve_live_mass_correction: bool = False) -> None:
         self.last_scale_connected = False
         self.last_furnace_connected = False
         self._last_scale_seen_at = 0.0
@@ -5823,11 +6630,21 @@ class LabForgeApp(tk.Tk):
         self._baseline_mass = None
         self._baseline_mass_timestamp = None
         self._baseline_mass_samples.clear()
-        self.measurement_records.clear()
+        self._mass_correction_segments.clear()
+        if not preserve_live_mass_correction:
+            self._mass_correction_enabled = False
+            self._mass_correction_offset = 0.0
+            self._mass_correction_start_timestamp = None
+        with self._measurement_records_lock:
+            self.measurement_records.clear()
+        self._table_autoscroll_enabled = True
         self.mass_card.set_value("--", unit="g", subtitle="Ожидание данных")
         self.mass_card.set_secondary("Начальная: --")
         self.temp_card.set_value("--", unit="°C", subtitle="Камера")
         self.thermocouple_card.set_value("--", unit="°C", subtitle="Термопара")
+        self.mass_card.set_alert_state(False)
+        self.temp_card.set_alert_state(False)
+        self.thermocouple_card.set_alert_state(False)
         self.status_card.set_value("Ожидание", subtitle="Нажмите «Старт»")
         self.time_card.set_value("--:--", subtitle="Текущее: --")
         self.diag_last_sample_var.set("Последний сэмпл: --")
@@ -6009,14 +6826,15 @@ class LabForgeApp(tk.Tk):
 
     def _on_close(self) -> None:
         try:
-            if self._autosave_timer_id is not None:
-                self.after_cancel(self._autosave_timer_id)
-                self._autosave_timer_id = None
+            self._autosave_stop_event.set()
             if self.controller.running:
                 self.controller.stop()
                 self.autosave_session()
             self.controller.close()
             self.plotter.close()
+            autosave_thread = self._autosave_thread
+            if autosave_thread is not None and autosave_thread.is_alive():
+                autosave_thread.join(timeout=1.5)
         finally:
             logging.getLogger().removeHandler(self.log_handler)
             self.destroy()
