@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import logging
 import math
+import threading
+import textwrap
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
-from tkinter import Misc, ttk
+from tkinter import Menu, Misc, ttk
 
 import matplotlib.dates as mdates
 import matplotlib.ticker as mticker
@@ -26,8 +28,8 @@ from app.services.noise_filter import (
 from app.services.plot_series_helpers import (
     append_series_sample,
     coerce_timestamp,
+    cumulative_dtg_values as build_cumulative_dtg_values,
     detect_dtg_peaks,
-    dtg_trend_values,
     first_finite,
     first_finite_index,
     last_finite,
@@ -55,6 +57,8 @@ class LivePlotter:
     VIEW_TEMP = "temp"
     VIEW_DELTA = "delta"
     VIEW_DTG = "dtg"
+    VIEW_DTG_VS_TEMP = "dtg_vs_temp"
+    VIEW_DTDT = "dtdt"
     RANGE_SEGMENT = "segment"
     RANGE_FULL = "full"
 
@@ -72,6 +76,7 @@ class LivePlotter:
         self._render_mode = self.RENDER_LINE
         self._points_enabled = False
         self._smooth_enabled = False
+        self._dtg_abs_enabled = True
         self._normalization_enabled = False
         self._markers_enabled = False
         self._marker_indices: dict[str, int] = {}
@@ -81,13 +86,15 @@ class LivePlotter:
         self._manual_x_seconds = 600.0
         self._manual_y_span = 250.0
         self._y_headroom = 50.0
-        self._plot_range_mode = self.RANGE_SEGMENT
+        self._plot_range_mode = self.RANGE_FULL
         self._display_paused = False
         self._viewport_locked = False
         self._saved_xlim: tuple[float, float] | None = None
         self._saved_ylim_by_role: dict[str, tuple[float, float]] = {}
         self._sticky_y_limits: dict[str, tuple[float, float]] = {}
         self._x_pad_seconds = 2.0
+        self._subplot_right_override: float | None = None
+        self._subplot_resize_active = False
         self._series_style_overrides: dict[str, dict[str, object]] = {}
         self._relative_time_axis = True
         self._cursor_probe_enabled = False
@@ -99,7 +106,28 @@ class LivePlotter:
         self._time_span_hover: datetime | None = None
         self._last_hover_label = ""
         self._last_hover_at = 0.0
-        self._series_visibility = {"mass": True, "temperature": True, "thermocouple": True, "heating_profile": True}
+        self._dtg_label_offsets: dict[str, tuple[float, float]] = {}
+        self._dtg_label_artists: list[tuple[str, object]] = []
+        self._active_dtg_label_key: str | None = None
+        self._active_dtg_dragging = False
+        self._dtg_deleted_peak_keys: set[str] = set()
+        self._dtg_manual_markers: list[dict[str, object]] = []
+        self._dtg_show_significant = True
+        self._dtg_show_main_events = True
+        self._dtg_mode = "decomposition"
+        self._dtg_window_seconds = 60.0
+        self._dtg_show_zones = True
+        self._legend_locs: dict[str, object] = {}
+        self._zone_label_slots: list[tuple[datetime, datetime]] = []
+        self._series_visibility = {
+            "mass": True,
+            "dtg_raw": True,
+            "dtg_cumulative": True,
+            "dtg_peaks": True,
+            "temperature": True,
+            "thermocouple": True,
+            "heating_profile": True,
+        }
         self._heating_profile_enabled = False
         self._heating_profile_dirty = True
         self._heating_profile_result = HeatingProfileResult([], [], "temperature", ())
@@ -111,6 +139,10 @@ class LivePlotter:
         self._render_buffer_delay_ms = 150
         self._render_pending = False
         self._last_render_time = 0.0
+        self._dtg_cache_key: tuple[object, ...] | None = None
+        self._dtg_cache_result: dict[str, object] | None = None
+        self._dtg_compute_generation = 0
+        self._dtg_compute_active = False
 
         self.timestamps: list[datetime] = []
         self.mass_timestamps: list[datetime] = []
@@ -158,6 +190,10 @@ class LivePlotter:
     @property
     def smooth_enabled(self) -> bool:
         return self._smooth_enabled
+
+    @property
+    def dtg_abs_enabled(self) -> bool:
+        return self._dtg_abs_enabled
 
     @property
     def normalization_enabled(self) -> bool:
@@ -216,8 +252,13 @@ class LivePlotter:
         if view_mode == self._view_mode:
             return
         self._view_mode = view_mode
-        if view_mode == self.VIEW_DTG:
+        if view_mode in {self.VIEW_DTG, self.VIEW_DTG_VS_TEMP}:
             self._smooth_enabled = True
+            self._dtg_abs_enabled = True
+            # Страхуемся от "пустого" DTG из-за скрытых серий в легенде.
+            if not self._series_visibility.get("dtg_raw", False) and not self._series_visibility.get("dtg_cumulative", False):
+                self._series_visibility["dtg_cumulative"] = True
+            self._schedule_dtg_compute(force=True)
         self._reset_toolbar_modes()
         self._render_current_view()
 
@@ -240,11 +281,18 @@ class LivePlotter:
 
     def toggle_smoothing(self) -> bool:
         self._smooth_enabled = not self._smooth_enabled
+        self._invalidate_dtg_cache()
         self._render_current_view()
         return self._smooth_enabled
 
+    def toggle_dtg_abs(self) -> bool:
+        self._dtg_abs_enabled = not self._dtg_abs_enabled
+        self._render_current_view()
+        return self._dtg_abs_enabled
+
     def toggle_normalization(self) -> bool:
         self._normalization_enabled = not self._normalization_enabled
+        self._invalidate_dtg_cache()
         self._render_current_view()
         return self._normalization_enabled
 
@@ -352,7 +400,13 @@ class LivePlotter:
         }
 
     def furnace_summary(self) -> dict[str, str]:
-        result = self._get_heating_profile()
+        # В отчёте сводка печи должна считаться всегда, даже если линия профиля
+        # нагрева скрыта в UI. Поэтому строим профиль напрямую по данным камеры.
+        result = build_heating_profile(
+            list(self.temperature_timestamps),
+            list(self.temperatures),
+            source_series="temperature",
+        )
         summary = summarize_furnace_profile(result)
         if not result.has_data or not result.timestamps:
             return summary
@@ -377,6 +431,30 @@ class LivePlotter:
     def set_noise_reduction(self, config: NoiseReductionConfig) -> None:
         self._noise_reduction = config
         self._heating_profile_dirty = True
+        self._invalidate_dtg_cache()
+        self._render_current_view()
+
+    def configure_dtg_options(
+        self,
+        *,
+        mode: str | None = None,
+        window_seconds: float | None = None,
+        show_zones: bool | None = None,
+        show_significant_peaks: bool | None = None,
+        show_main_events: bool | None = None,
+    ) -> None:
+        if mode in {"decomposition", "bertin"}:
+            self._dtg_mode = mode
+        if window_seconds is not None:
+            self._dtg_window_seconds = max(5.0, float(window_seconds))
+        if show_zones is not None:
+            self._dtg_show_zones = bool(show_zones)
+        if show_significant_peaks is not None:
+            self._dtg_show_significant = bool(show_significant_peaks)
+            self._series_visibility["dtg_peaks"] = bool(show_significant_peaks)
+        if show_main_events is not None:
+            self._dtg_show_main_events = bool(show_main_events)
+        self._invalidate_dtg_cache()
         self._render_current_view()
 
     def noise_reduction_config(self) -> NoiseReductionConfig:
@@ -453,18 +531,39 @@ class LivePlotter:
         if timestamp is None:
             return
         self.timestamps.append(timestamp)
-        self._append_series_sample(self.mass_timestamps, self.masses, record.mass_timestamp, record.mass)
+        base_ts = record.timestamp
+        self._append_series_sample(
+            self.mass_timestamps,
+            self.masses,
+            record.mass_timestamp or base_ts,
+            record.mass,
+        )
         previous_temp_points = len(self.temperature_timestamps)
         previous_thermocouple_points = len(self.thermocouple_timestamps)
-        self._append_series_sample(self.temperature_timestamps, self.temperatures, record.furnace_pv_timestamp, record.furnace_pv)
-        self._append_series_sample(self.thermocouple_timestamps, self.thermocouple_temperatures, record.furnace_sv_timestamp, record.furnace_sv)
+        self._append_series_sample(
+            self.temperature_timestamps,
+            self.temperatures,
+            record.furnace_pv_timestamp or base_ts,
+            record.furnace_pv,
+        )
+        self._append_series_sample(
+            self.thermocouple_timestamps,
+            self.thermocouple_temperatures,
+            record.furnace_sv_timestamp or base_ts,
+            record.furnace_sv,
+        )
         if len(self.temperature_timestamps) != previous_temp_points or len(self.thermocouple_timestamps) != previous_thermocouple_points:
             self._heating_profile_dirty = True
+        self._invalidate_dtg_cache()
+        if self._view_mode == self.VIEW_DTG:
+            self._schedule_dtg_compute()
         if not render:
+            return
+        if self._display_paused:
             return
 
         # Буферизованная отрисовка для плавности
-        if self._render_buffer_enabled and not self._display_paused:
+        if self._render_buffer_enabled:
             current_time = time.time()
             time_since_last_render = (current_time - self._last_render_time) * 1000
 
@@ -492,6 +591,8 @@ class LivePlotter:
             return
         for record in records:
             self.update(record, render=False)
+        if self._view_mode == self.VIEW_DTG:
+            self._schedule_dtg_compute(force=True)
         self._render_current_view()
 
     def clear(self) -> None:
@@ -502,6 +603,7 @@ class LivePlotter:
         self.masses.clear()
         self.temperatures.clear()
         self.thermocouple_temperatures.clear()
+        self._invalidate_dtg_cache()
         self._heating_profile_dirty = True
         self._heating_profile_result = HeatingProfileResult([], [], "temperature", ())
         self._cursor_anchor_points.clear()
@@ -525,7 +627,9 @@ class LivePlotter:
         return items
 
     def available_series_keys(self) -> list[str]:
-        if self._view_mode in {self.VIEW_MASS, self.VIEW_DTG}:
+        if self._view_mode == self.VIEW_DTG:
+            return ["dtg_raw", "dtg_cumulative", "dtg_peaks"]
+        if self._view_mode == self.VIEW_MASS:
             return ["mass"]
         if self._view_mode in {self.VIEW_TEMP, self.VIEW_DELTA}:
             keys = ["temperature", "thermocouple"]
@@ -601,6 +705,144 @@ class LivePlotter:
         except Exception:
             self.logger.debug("Ignoring plot widget close error.", exc_info=True)
 
+    def _invalidate_dtg_cache(self) -> None:
+        self._dtg_cache_key = None
+        self._dtg_cache_result = None
+        self._dtg_compute_generation += 1
+
+    def _current_dtg_cache_key(self) -> tuple[object, ...]:
+        last_mass_time = self.mass_timestamps[-1] if self.mass_timestamps else None
+        last_mass_value = self.masses[-1] if self.masses else None
+        noise = self._noise_reduction
+        return (
+            len(self.mass_timestamps),
+            last_mass_time,
+            last_mass_value,
+            self._smooth_enabled,
+            self._normalization_enabled,
+            noise.enabled,
+            noise.median_window,
+            noise.spike_threshold,
+            noise.step_threshold,
+            noise.target_series,
+        )
+
+    def _schedule_dtg_compute(self, *, force: bool = False) -> None:
+        if not force and self._dtg_compute_active:
+            return
+        cache_key = self._current_dtg_cache_key()
+        if not force and self._dtg_cache_key == cache_key and self._dtg_cache_result is not None:
+            return
+        generation = self._dtg_compute_generation
+        timestamps = list(self.mass_timestamps)
+        masses = list(self.masses)
+        smooth_enabled = self._smooth_enabled
+        normalization_enabled = self._normalization_enabled
+        noise_reduction = self._noise_reduction
+        self._dtg_compute_active = True
+
+        def worker() -> None:
+            try:
+                filtered = apply_noise_reduction(
+                    list(masses),
+                    noise_reduction,
+                ) if noise_reduction.target_series in {"all", "mass"} else list(masses)
+                mass_values = build_mass_series_values(
+                    filtered,
+                    normalized=normalization_enabled,
+                    smooth=smooth_enabled,
+                )
+                raw_values = build_dtg_values(timestamps, mass_values, smooth=False)
+                trend_values = build_cumulative_dtg_values(
+                    timestamps,
+                    mass_values,
+                    window_seconds=self._dtg_window_seconds,
+                    smooth=smooth_enabled,
+                )
+                analysis = detect_dtg_peaks(timestamps, trend_values)
+                result = {
+                    "timestamps": timestamps,
+                    "mass_values": mass_values,
+                    "raw_values": raw_values,
+                    "trend_values": trend_values,
+                    "analysis": analysis,
+                }
+            except Exception as exc:
+                result = {"error": exc}
+
+            def finish() -> None:
+                self._dtg_compute_active = False
+                if "error" in result:
+                    self.logger.exception("DTG background computation failed.", exc_info=result["error"])
+                    return
+                self._dtg_cache_key = cache_key
+                self._dtg_cache_result = result
+                if self._display_paused:
+                    return
+                if generation != self._dtg_compute_generation:
+                    if self._view_mode in {self.VIEW_DTG, self.VIEW_DTG_VS_TEMP}:
+                        self._render_current_view()
+                    return
+                if self._view_mode in {self.VIEW_DTG, self.VIEW_DTG_VS_TEMP}:
+                    self._render_current_view()
+
+            try:
+                self.canvas.get_tk_widget().after(0, finish)
+            except Exception:
+                self._dtg_compute_active = False
+
+        threading.Thread(
+            target=worker,
+            name="labforge-dtg-cache",
+            daemon=True,
+        ).start()
+
+    def _get_dtg_result(self) -> dict[str, object] | None:
+        cache_key = self._current_dtg_cache_key()
+        if self._dtg_cache_key == cache_key and self._dtg_cache_result is not None:
+            return self._dtg_cache_result
+        # Для UI-режимов DTG считаем синхронно как fallback,
+        # чтобы график не оставался "пустым" при сбое/задержке фонового потока.
+        if self._view_mode in {self.VIEW_DTG, self.VIEW_DTG_VS_TEMP}:
+            try:
+                result = self._compute_dtg_result_sync()
+                self._dtg_cache_key = cache_key
+                self._dtg_cache_result = result
+                return result
+            except Exception:
+                self.logger.exception("DTG sync computation failed.")
+        self._schedule_dtg_compute(force=self._dtg_cache_result is None)
+        return self._dtg_cache_result
+
+    def _compute_dtg_result_sync(self) -> dict[str, object]:
+        timestamps = list(self.mass_timestamps)
+        masses = list(self.masses)
+        noise_reduction = self._noise_reduction
+        filtered = apply_noise_reduction(
+            list(masses),
+            noise_reduction,
+        ) if noise_reduction.target_series in {"all", "mass"} else list(masses)
+        mass_values = build_mass_series_values(
+            filtered,
+            normalized=self._normalization_enabled,
+            smooth=self._smooth_enabled,
+        )
+        raw_values = build_dtg_values(timestamps, mass_values, smooth=False)
+        trend_values = build_cumulative_dtg_values(
+            timestamps,
+            mass_values,
+            window_seconds=self._dtg_window_seconds,
+            smooth=self._smooth_enabled,
+        )
+        analysis = detect_dtg_peaks(timestamps, trend_values)
+        return {
+            "timestamps": timestamps,
+            "mass_values": mass_values,
+            "raw_values": raw_values,
+            "trend_values": trend_values,
+            "analysis": analysis,
+        }
+
     def _render_current_view(self) -> None:
         if self._viewport_locked:
             self._capture_current_viewport()
@@ -609,6 +851,7 @@ class LivePlotter:
         self.ax_main = None
         self.ax_secondary = None
         self._cursor_guides.clear()
+        self._dtg_label_artists.clear()
         if self._view_mode == self.VIEW_COMBINED:
             self._draw_combined_view()
         elif self._view_mode == self.VIEW_SPLIT:
@@ -619,9 +862,22 @@ class LivePlotter:
             self._draw_single_view(series="temp")
         elif self._view_mode == self.VIEW_DTG:
             self._draw_dtg_view()
+        elif self._view_mode == self.VIEW_DTG_VS_TEMP:
+            self._draw_dtg_vs_temp_view()
+        elif self._view_mode == self.VIEW_DTDT:
+            self._draw_dtdt_view()
         else:
             self._draw_delta_view()
-        self.figure.subplots_adjust(left=0.08, right=0.9, top=0.93, bottom=0.08, hspace=0.12)
+        right_margin = self._subplot_right_override or (
+            0.78 if self._view_mode == self.VIEW_DTG else 0.9
+        )
+        self.figure.subplots_adjust(
+            left=0.08,
+            right=right_margin,
+            top=0.93,
+            bottom=0.08,
+            hspace=0.12,
+        )
         if self._viewport_locked:
             self._apply_saved_viewport()
         self._restore_hover_guides()
@@ -763,49 +1019,83 @@ class LivePlotter:
         self.axes = [axis]
         self.ax_main = axis
         self._set_axis_role(axis, "dtg")
-        raw_mass_values = self._filtered_values(list(self.masses), series_key="mass")
-        raw_values = self._dtg_values(list(self.mass_timestamps), raw_mass_values, smooth=False)
-        trend_values = dtg_trend_values(raw_values, window=5) if self._smooth_enabled else raw_values
-        dtg_analysis = detect_dtg_peaks(list(self.mass_timestamps), raw_values)
+        self._zone_label_slots = []
+        mass_values = self.mass_series_values()
+        dtg_result = self._get_dtg_result()
+        if not dtg_result:
+            self._style_axis(axis, ylabel=f"DTG ({self._dtg_unit()})", color=self._plot_theme.mass_label)
+            axis.set_xlabel(self._time_axis_label(), color=self._plot_theme.x_label, fontsize=self._label_size)
+            axis.axhline(0.0, color=self._plot_theme.spine, linewidth=1.0, linestyle="--")
+            axis.text(
+                0.5,
+                0.5,
+                "DTG рассчитывается...\nГрафик обновится автоматически.",
+                ha="center",
+                va="center",
+                transform=axis.transAxes,
+                fontsize=max(11, self._label_size),
+                color=self._plot_theme.legend_text,
+                bbox={"boxstyle": "round,pad=0.3", "fc": self._plot_theme.legend_bg, "ec": self._plot_theme.legend_edge, "alpha": 0.92},
+            )
+            self._style_time_axis(axis)
+            self.figure.suptitle("DTG: скорость изменения массы", fontsize=self._title_size, fontweight="bold", color=self._plot_theme.title)
+            self.autoscale(draw=False)
+            return
+        plot_timestamps = list(dtg_result["timestamps"])
+        raw_values = list(dtg_result["raw_values"])
+        trend_values = list(dtg_result["trend_values"])
+        plot_timestamps, raw_values = self._downsample_for_draw(plot_timestamps, raw_values)
+        _, trend_values = self._downsample_for_draw(list(dtg_result["timestamps"]), trend_values)
+        dtg_analysis = dict(dtg_result["analysis"])
+        raw_plot_values = [abs(value) if self._dtg_abs_enabled and not math.isnan(value) else value for value in raw_values]
+        trend_plot_values = [abs(value) if self._dtg_abs_enabled and not math.isnan(value) else value for value in trend_values]
 
         self._style_axis(axis, ylabel=f"DTG ({self._dtg_unit()})", color=self._plot_theme.mass_label)
         axis.set_xlabel(self._time_axis_label(), color=self._plot_theme.x_label, fontsize=self._label_size)
         handles = []
-        if self.is_series_visible("mass"):
+        if self.is_series_visible("dtg_raw"):
+            raw_style = self._series_style("dtg_raw")
             raw_handle = axis.plot(
-                list(self.mass_timestamps),
-                raw_values,
-                color=self._series_style("mass")["color"],
-                linewidth=1.15,
+                plot_timestamps,
+                raw_plot_values,
+                color=raw_style["color"],
+                linewidth=float(raw_style["linewidth"]),
                 alpha=0.42,
-                linestyle="-",
+                linestyle=str(raw_style["linestyle"]),
                 label=f"Исходные данные DTG, {self._dtg_unit()}",
             )[0]
             setattr(raw_handle, "_df_ignore_scale", False)
             handles.append(raw_handle)
-            if self._smooth_enabled:
-                trend_handle = axis.plot(
-                    list(self.mass_timestamps),
-                    trend_values,
-                    color="#0F766E",
-                    linewidth=2.2,
-                    alpha=0.96,
-                    linestyle="-",
-                    label="DTG тренд (сглаживание 5 т.)",
-                )[0]
-                setattr(trend_handle, "_df_ignore_scale", False)
-                handles.append(trend_handle)
+        if self.is_series_visible("dtg_cumulative"):
+            trend_style = self._series_style("dtg_cumulative")
+            trend_handle = axis.plot(
+                plot_timestamps,
+                trend_plot_values,
+                color=trend_style["color"],
+                linewidth=float(trend_style["linewidth"]),
+                alpha=0.96,
+                linestyle=str(trend_style["linestyle"]),
+                label="Накопительная DTG (окно 60 с)",
+            )[0]
+            setattr(trend_handle, "_df_ignore_scale", False)
+            handles.append(trend_handle)
+        if self.is_series_visible("dtg_cumulative") and self.is_series_visible("dtg_peaks"):
             peaks = list(dtg_analysis["peaks"])
             main_peak = dtg_analysis["main_peak"]
+            main_peaks = list(dtg_analysis.get("main_peaks", []))
             total_span_seconds = 0.0
-            if len(self.mass_timestamps) >= 2:
+            if len(plot_timestamps) >= 2:
                 total_span_seconds = max(
                     1.0,
-                    (self.mass_timestamps[-1] - self.mass_timestamps[0]).total_seconds(),
+                    (plot_timestamps[-1] - plot_timestamps[0]).total_seconds(),
                 )
-            if peaks:
+            if peaks and self._dtg_show_significant:
+                base_mass = first_finite(mass_values)
                 peak_times = [peak["timestamp"] for peak in peaks]
-                peak_values = [float(peak["value"]) for peak in peaks]
+                peak_values = [
+                    abs(float(peak["value"])) if self._dtg_abs_enabled else float(peak["value"])
+                    for peak in peaks
+                ]
                 scatter = axis.scatter(
                     peak_times,
                     peak_values,
@@ -817,20 +1107,93 @@ class LivePlotter:
                     label=f"Значимые пики DTG: {len(peaks)}",
                 )
                 handles.append(scatter)
+                annotation_lanes: list[tuple[float, int]] = []
+                min_label_spacing = max(180.0, total_span_seconds * 0.08)
+                y_min, y_max = axis.get_ylim()
+                y_span = max(1e-9, y_max - y_min)
                 for peak in peaks:
-                    if total_span_seconds > 0 and self.mass_timestamps:
+                    peak_key = self._dtg_peak_key(peak)
+                    if peak_key in self._dtg_deleted_peak_keys:
+                        continue
+                    start = peak.get("start")
+                    end = peak.get("end")
+                    # В режиме бертинирования не рисуем полосы каждого пика:
+                    # это создаёт "зебру" и мешает читать стадии.
+                    if (
+                        self._dtg_mode == "decomposition"
+                        and start is not None
+                        and end is not None
+                        and start != end
+                    ):
+                        axis.axvspan(
+                            start,
+                            end,
+                            color="#F97316",
+                            alpha=0.07,
+                            linewidth=0,
+                            zorder=1,
+                        )
+                    if total_span_seconds > 0 and plot_timestamps:
                         peak_ratio = (
-                            peak["timestamp"] - self.mass_timestamps[0]
+                            peak["timestamp"] - plot_timestamps[0]
                         ).total_seconds() / total_span_seconds
                     else:
                         peak_ratio = 0.0
                     right_side = peak_ratio >= 0.8
-                    axis.annotate(
-                        f"{float(peak['value']):.3f} {self._dtg_unit()}",
-                        xy=(peak["timestamp"], float(peak["value"])),
-                        xytext=(-12, -16) if right_side else (10, -16),
+                    cumulative = float(peak.get("cumulative_change", 0.0))
+                    peak_seconds = (
+                        (peak["timestamp"] - plot_timestamps[0]).total_seconds()
+                        if plot_timestamps
+                        else 0.0
+                    )
+                    nearby_lanes = [
+                        lane
+                        for seconds, lane in annotation_lanes
+                        if abs(peak_seconds - seconds) < min_label_spacing
+                    ]
+                    lane = 0
+                    while lane in nearby_lanes:
+                        lane += 1
+                    annotation_lanes.append((peak_seconds, lane))
+                    saved_offset = self._dtg_label_offsets.get(peak_key)
+                    vertical_sign = -1 if lane % 2 == 0 else 1
+                    if saved_offset is None:
+                        vertical_offset = vertical_sign * (22 + min(lane, 2) * 12)
+                        horizontal_offset = -10 if right_side else 10
+                    else:
+                        horizontal_offset, vertical_offset = saved_offset
+                    shown_peak_value = (
+                        abs(float(peak["value"]))
+                        if self._dtg_abs_enabled
+                        else float(peak["value"])
+                    )
+                    loss_percent_text = "--"
+                    if base_mass is not None and abs(float(base_mass)) > 1e-9:
+                        loss_percent = (-cumulative / float(base_mass)) * 100.0
+                        loss_percent_text = f"{loss_percent:+.2f}%"
+                    if saved_offset is None and shown_peak_value + (vertical_offset / 72.0) * y_span > y_max:
+                        vertical_offset = -abs(vertical_offset)
+                    elif saved_offset is None and shown_peak_value + (vertical_offset / 72.0) * y_span < y_min:
+                        vertical_offset = abs(vertical_offset)
+                    annotation = axis.annotate(
+                        f"{shown_peak_value:.3f} {self._dtg_unit()}\nΔm {cumulative:+.3f} г\nПотеря {loss_percent_text}",
+                        xy=(
+                            peak["timestamp"],
+                            abs(float(peak["value"])) if self._dtg_abs_enabled else float(peak["value"]),
+                        ),
+                        xytext=(horizontal_offset, vertical_offset),
                         textcoords="offset points",
                         ha="right" if right_side else "left",
+                        va="top" if vertical_sign < 0 else "bottom",
+                        arrowprops={
+                            "arrowstyle": "-",
+                            "color": "#DC2626",
+                            "linestyle": (0, (2, 2)),
+                            "linewidth": 0.9,
+                            "alpha": 0.78,
+                            "shrinkA": 2,
+                            "shrinkB": 3,
+                        },
                         fontsize=max(9, self._tick_size),
                         color=self._plot_theme.legend_text,
                         bbox={
@@ -840,19 +1203,46 @@ class LivePlotter:
                             "alpha": 0.92,
                         },
                     )
-            if main_peak is not None:
+                    annotation.set_picker(True)
+                    self._dtg_label_artists.append((peak_key, annotation))
+            if main_peak is not None and self._dtg_show_main_events:
+                main_marker_times = [peak["timestamp"] for peak in main_peaks] or [main_peak["timestamp"]]
+                main_marker_values = [
+                    abs(float(peak["value"])) if self._dtg_abs_enabled else float(peak["value"])
+                    for peak in (main_peaks or [main_peak])
+                ]
+                strongest_text = float(main_peak["value"])
                 main_marker = axis.scatter(
-                    [main_peak["timestamp"]],
-                    [float(main_peak["value"])],
+                    main_marker_times,
+                    main_marker_values,
                     color="#7C2D12",
                     edgecolors="#F8FAFC",
                     linewidths=1.2,
                     s=96,
                     zorder=6,
-                    label=f"Главный пик DTG: {float(main_peak['value']):.3f} {self._dtg_unit()}",
+                    label=(
+                        f"Главные события: {len(main_peaks) or 1}\n"
+                        f"макс. {abs(strongest_text) if self._dtg_abs_enabled else strongest_text:.3f} {self._dtg_unit()}\n"
+                        f"Δm {float(main_peak.get('cumulative_change', 0.0)):+.3f} г"
+                    ),
                 )
                 handles.append(main_marker)
+            if self._dtg_manual_markers:
+                marker_times = [item["timestamp"] for item in self._dtg_manual_markers]
+                marker_values = [float(item["value"]) for item in self._dtg_manual_markers]
+                manual = axis.scatter(
+                    marker_times,
+                    marker_values,
+                    color="#0F766E",
+                    edgecolors="#FFFFFF",
+                    linewidths=0.8,
+                    s=44,
+                    zorder=6,
+                    label=f"Ручные маркеры: {len(self._dtg_manual_markers)}",
+                )
+                handles.append(manual)
         axis.axhline(0.0, color=self._plot_theme.spine, linewidth=1.0, linestyle="--")
+        self._draw_dtg_zones(axis)
         self._style_time_axis(axis)
         self._style_legend(axis, handles)
         self._apply_analysis_overlays(axis, None)
@@ -860,9 +1250,352 @@ class LivePlotter:
         self.figure.suptitle("DTG: скорость изменения массы", fontsize=self._title_size, fontweight="bold", color=self._plot_theme.title)
         self.autoscale(draw=False)
 
+    def _draw_dtg_vs_temp_view(self) -> None:
+        axis = self.figure.add_subplot(111)
+        self.axes = [axis]
+        self.ax_main = axis
+        self._set_axis_role(axis, "dtg")
+        dtg_result = self._get_dtg_result()
+        trend_values: list[float] = []
+        raw_values: list[float] = []
+        if dtg_result:
+            trend_values = list(dtg_result.get("trend_values", []))
+            raw_values = list(dtg_result.get("raw_values", []))
+        # Независимо от фильтров UI берём фактический температурный ряд.
+        temp_values = [
+            (float(v) if v is not None else math.nan)
+            for v in list(self.temperatures)
+        ]
+        # Если кэш DTG пуст, считаем локально и сразу рисуем.
+        if not trend_values:
+            mass_values = self.mass_series_values()
+            if self.mass_timestamps and mass_values:
+                trend_values = self._cumulative_dtg_values(self.mass_timestamps, mass_values, smooth=True)
+                raw_values = self._dtg_values(self.mass_timestamps, mass_values, smooth=False)
+
+        max_len = min(len(trend_values), len(temp_values))
+        x: list[float] = []
+        y: list[float] = []
+        for idx in range(max_len):
+            tv = temp_values[idx]
+            if math.isnan(tv):
+                continue
+            dv = trend_values[idx]
+            if math.isnan(dv) and idx < len(raw_values):
+                dv = raw_values[idx]
+            if math.isnan(dv):
+                continue
+            x.append(float(tv))
+            y.append(abs(float(dv)) if self._dtg_abs_enabled else float(dv))
+        self._style_axis(axis, ylabel=f"DTG ({self._dtg_unit()})", color=self._plot_theme.mass_label)
+        axis.set_xlabel("Температура (°C)", color=self._plot_theme.x_label, fontsize=self._label_size)
+        handles = []
+        if x and y:
+            trend_style = self._series_style("dtg_cumulative")
+            handle = axis.plot(
+                x, y,
+                color=trend_style["color"],
+                linewidth=float(trend_style["linewidth"]),
+                alpha=0.96,
+                linestyle=str(trend_style["linestyle"]),
+                label="DTG по температуре",
+            )[0]
+            handles.append(handle)
+        else:
+            axis.text(
+                0.5,
+                0.5,
+                "Нет данных для DTG vs T",
+                ha="center",
+                va="center",
+                transform=axis.transAxes,
+                fontsize=max(10, self._tick_size),
+                color=self._plot_theme.legend_text,
+                bbox={"boxstyle": "round,pad=0.25", "fc": self._plot_theme.legend_bg, "ec": self._plot_theme.legend_edge, "alpha": 0.9},
+            )
+        self._style_legend(axis, handles)
+        self.figure.suptitle("DTG vs T", fontsize=self._title_size, fontweight="bold", color=self._plot_theme.title)
+        self.autoscale(draw=False)
+
+    def _draw_dtdt_view(self) -> None:
+        axis = self.figure.add_subplot(111)
+        self.axes = [axis]
+        self.ax_main = axis
+        self._set_axis_role(axis, "dtdt")
+        dtdt = self._dtg_values(list(self.temperature_timestamps), list(self.temperatures), smooth=None)
+        dtdt = [math.nan if math.isnan(v) else float(v) for v in dtdt]
+        self._style_axis(axis, ylabel="dT/dt (°C/мин)", color=self._plot_theme.temp_label)
+        axis.set_xlabel(self._time_axis_label(), color=self._plot_theme.x_label, fontsize=self._label_size)
+        handles = []
+        if self.is_series_visible("temperature"):
+            handle = self._draw_series(
+                axis,
+                list(self.temperature_timestamps),
+                dtdt,
+                "temperature",
+                self._legend_label("dT/dt камеры", dtdt, "°C/мин"),
+            )
+            handles.append(handle)
+        axis.axhline(0.0, color=self._plot_theme.spine, linewidth=1.0, linestyle="--")
+        self._style_time_axis(axis)
+        self._style_legend(axis, handles)
+        self.figure.suptitle("Скорость изменения температуры dT/dt", fontsize=self._title_size, fontweight="bold", color=self._plot_theme.title)
+        self.autoscale(draw=False)
+
+    def _draw_dtg_zones(self, axis) -> None:
+        if not self._dtg_show_zones or not self.mass_timestamps:
+            return
+        if self._dtg_mode == "decomposition":
+            # Разложение: единая активная область по DTG-активности.
+            self._draw_decomposition_zone(axis)
+            return
+        # Бертинирование: зоны по веществам, начиная с первых реальных изменений массы.
+        self._draw_bertin_substance_zones(axis)
+
+    def _draw_decomposition_zone(self, axis) -> None:
+        dtg_result = self._get_dtg_result()
+        if not dtg_result:
+            return
+        timestamps = list(dtg_result.get("timestamps", []))
+        trend_values = list(dtg_result.get("trend_values", []))
+        if not timestamps or not trend_values:
+            return
+        finite = [abs(float(v)) for v in trend_values if not math.isnan(v)]
+        if not finite:
+            return
+        finite_sorted = sorted(finite)
+        idx = min(len(finite_sorted) - 1, max(0, int(len(finite_sorted) * 0.72)))
+        threshold = max(0.02, finite_sorted[idx] * 0.7)
+        active = [
+            i for i, v in enumerate(trend_values)
+            if not math.isnan(v) and abs(float(v)) >= threshold
+        ]
+        if not active:
+            return
+        start = timestamps[active[0]]
+        end = timestamps[active[-1]]
+        if end <= start:
+            return
+        axis.axvspan(start, end, color="#F59E0B", alpha=0.10, linewidth=0, zorder=0)
+        self._annotate_zone_label(axis, start, end, "Область разложения")
+
+    def _draw_bertin_substance_zones(self, axis) -> None:
+        if not self.temperature_timestamps or not self.temperatures or not self.mass_timestamps:
+            return
+        temp_points = [
+            (ts, val) for ts, val in zip(self.temperature_timestamps, self.temperatures) if not math.isnan(val)
+        ]
+        if not temp_points:
+            return
+        process_start = self._detect_mass_process_start_time()
+        if process_start is None:
+            process_start = self._detect_process_start_time(temp_points)
+        if process_start is not None:
+            temp_points = [(ts, val) for ts, val in temp_points if ts >= process_start]
+            if not temp_points:
+                return
+
+        # Бертинирование всегда рисуем в фиксированном порядке стадий:
+        # 1) влага, 2) сорбированные газы (в т.ч. CO2), 3) лёгкие летучие.
+        moisture_end = self._find_first_temp_cross_time(temp_points, 175.0)
+        gas_end = self._find_first_temp_cross_time(temp_points, 230.0, start_after=moisture_end)
+        final_end = self._find_first_temp_cross_time(temp_points, 320.0, start_after=gas_end)
+        series_end = temp_points[-1][0]
+
+        t0 = temp_points[0][0]
+        t1 = moisture_end or series_end
+        t2 = gas_end or series_end
+        t3 = final_end or series_end
+        # Гарантируем, что зона влаги существует первой и чуть расширена.
+        total_seconds = max(1.0, (series_end - t0).total_seconds())
+        min_moisture_seconds = max(90.0, total_seconds * 0.14)
+        min_moisture_end = t0 + timedelta(seconds=min_moisture_seconds)
+        if t1 < min_moisture_end:
+            t1 = min(min_moisture_end, series_end)
+        if t2 < t1:
+            t2 = t1
+        if t3 < t2:
+            t3 = t2
+        # Если диапазоны схлопнулись (например, не дошли до нужной температуры),
+        # всё равно показываем 3 понятные стадии в правильном порядке.
+        if t2 <= t1 or t3 <= t2:
+            span_seconds = max(1.0, (series_end - t0).total_seconds())
+            # Сужаем зоны: влага уменьшена в 1.5 раза от прежних 45% (~30%),
+            # CO2 тоже чуть уже.
+            t1 = t0 + timedelta(seconds=span_seconds * 0.24)
+            t2 = t0 + timedelta(seconds=span_seconds * 0.46)
+            t3 = series_end
+
+        segments = [
+            (t0, t1, "#60A5FA", 0.11, "Влага и водяной пар"),
+            (t1, t2, "#34D399", 0.10, "Сорбированные газы (CO2)"),
+            (t2, t3, "#F59E0B", 0.09, "Лёгкие летучие"),
+        ]
+        min_segment_seconds = 8.0
+        for seg_start, seg_end, color, alpha, title in segments:
+            if seg_end <= seg_start:
+                continue
+            if (seg_end - seg_start).total_seconds() < min_segment_seconds:
+                continue
+            axis.axvspan(seg_start, seg_end, color=color, alpha=alpha, linewidth=0, zorder=0)
+            self._annotate_zone_label(axis, seg_start, seg_end, title)
+
+    def _find_first_temp_cross_time(
+        self,
+        temp_points: list[tuple[datetime, float]],
+        threshold: float,
+        *,
+        start_after: datetime | None = None,
+    ) -> datetime | None:
+        for ts, temp in temp_points:
+            if start_after is not None and ts <= start_after:
+                continue
+            if float(temp) >= threshold:
+                return ts
+        return None
+
+    def _draw_temp_bands(self, axis, bands: list[tuple[float, float, str, float, str]]) -> None:
+        if not self.temperature_timestamps or not self.temperatures or not self.mass_timestamps:
+            return
+        temp_points = [
+            (ts, val) for ts, val in zip(self.temperature_timestamps, self.temperatures) if not math.isnan(val)
+        ]
+        if not temp_points:
+            return
+        process_start = self._detect_mass_process_start_time()
+        if process_start is None:
+            process_start = self._detect_process_start_time(temp_points)
+        if process_start is not None:
+            temp_points = [(ts, val) for ts, val in temp_points if ts >= process_start]
+            if not temp_points:
+                return
+        max_gap_seconds = 90.0
+        min_segment_seconds = 40.0
+        for low, high, color, alpha, title in bands:
+            raw_segments: list[tuple[datetime, datetime]] = []
+            start = None
+            prev = None
+            for ts, val in temp_points:
+                inside = low <= float(val) < high
+                if inside and start is None:
+                    start = ts
+                if (not inside) and start is not None and prev is not None:
+                    raw_segments.append((start, prev))
+                    start = None
+                prev = ts
+            if start is not None and prev is not None:
+                raw_segments.append((start, prev))
+            if not raw_segments:
+                continue
+            merged: list[tuple[datetime, datetime]] = []
+            cur_start, cur_end = raw_segments[0]
+            for seg_start, seg_end in raw_segments[1:]:
+                gap = (seg_start - cur_end).total_seconds()
+                if gap <= max_gap_seconds:
+                    cur_end = seg_end
+                else:
+                    merged.append((cur_start, cur_end))
+                    cur_start, cur_end = seg_start, seg_end
+            merged.append((cur_start, cur_end))
+            first_drawn = True
+            for seg_start, seg_end in merged:
+                if (seg_end - seg_start).total_seconds() < min_segment_seconds:
+                    continue
+                axis.axvspan(seg_start, seg_end, color=color, alpha=alpha, linewidth=0, zorder=0)
+                if first_drawn:
+                    self._annotate_zone_label(axis, seg_start, seg_end, title)
+                    first_drawn = False
+
+    def _annotate_zone_label(self, axis, start: datetime, end: datetime, text: str) -> None:
+        if end <= start:
+            return
+        try:
+            y0, y1 = axis.get_ylim()
+            y = y1 - (y1 - y0) * 0.0005
+            x = start + (end - start) / 2
+            # Анти-наложение: если подписи пересекаются по X, чередуем строки сверху вниз.
+            lane = 0
+            for slot_start, slot_end in self._zone_label_slots:
+                overlap = not (end < slot_start or start > slot_end)
+                if overlap:
+                    lane += 1
+            lane = min(lane, 3)
+            y -= (y1 - y0) * (0.028 * lane)
+            self._zone_label_slots.append((start, end))
+            axis.text(
+                x,
+                y,
+                text,
+                ha="center",
+                va="top",
+                fontsize=max(8, self._tick_size - 1),
+                color=self._plot_theme.legend_text,
+                bbox={"boxstyle": "round,pad=0.12", "fc": self._plot_theme.legend_bg, "ec": self._plot_theme.legend_edge, "alpha": 0.62},
+                zorder=7,
+            )
+        except Exception:
+            return
+
+    def _detect_process_start_time(self, temp_points: list[tuple[datetime, float]]) -> datetime | None:
+        if len(temp_points) < 4:
+            return temp_points[0][0] if temp_points else None
+        baseline_window = max(3, min(30, len(temp_points) // 8))
+        baseline_values = [float(v) for _, v in temp_points[:baseline_window]]
+        baseline = sum(baseline_values) / len(baseline_values)
+        abs_threshold = baseline + 8.0
+        rise_threshold = max(2.0, baseline * 0.02)
+        for idx in range(1, len(temp_points)):
+            ts, val = temp_points[idx]
+            prev_val = temp_points[idx - 1][1]
+            if float(val) >= abs_threshold:
+                return ts
+            if float(val) >= baseline + rise_threshold and float(val) > float(prev_val):
+                # требуем подтверждение ростом в следующих точках, чтобы отсечь шум
+                tail = temp_points[idx : min(len(temp_points), idx + 3)]
+                if len(tail) >= 2 and all(float(tail[i][1]) >= float(tail[i - 1][1]) - 0.3 for i in range(1, len(tail))):
+                    return ts
+        return temp_points[0][0]
+
+    def _detect_mass_process_start_time(self) -> datetime | None:
+        if len(self.mass_timestamps) < 4 or len(self.masses) < 4:
+            return self.mass_timestamps[0] if self.mass_timestamps else None
+        mass_points = [
+            (ts, float(v))
+            for ts, v in zip(self.mass_timestamps, self.masses)
+            if not math.isnan(v)
+        ]
+        if len(mass_points) < 4:
+            return mass_points[0][0] if mass_points else None
+
+        base_window = max(3, min(40, len(mass_points) // 10))
+        base_values = [v for _, v in mass_points[:base_window]]
+        baseline = sum(base_values) / len(base_values)
+        noise = 0.0
+        if len(base_values) > 1:
+            noise = max(abs(v - baseline) for v in base_values)
+        # Порог первого реального изменения массы: выше базового шума.
+        mass_delta_threshold = max(0.002, noise * 2.5)
+
+        prev_v = mass_points[0][1]
+        for idx in range(1, len(mass_points)):
+            ts, v = mass_points[idx]
+            delta_from_base = abs(v - baseline)
+            delta_step = abs(v - prev_v)
+            prev_v = v
+            if delta_from_base >= mass_delta_threshold or delta_step >= mass_delta_threshold:
+                # подтверждаем минимум следующей точкой, чтобы отсечь единичный глюк
+                if idx + 1 < len(mass_points):
+                    v2 = mass_points[idx + 1][1]
+                    if abs(v2 - baseline) >= mass_delta_threshold * 0.7 or abs(v2 - v) >= mass_delta_threshold * 0.5:
+                        return ts
+                else:
+                    return ts
+        return mass_points[0][0]
+
     def _draw_series(self, axis, timestamps: list[datetime], values: list[float], series_key: str, label: str):
         if not timestamps or not values:
             return axis.plot([], [], label=label)[0]
+        timestamps, values = self._downsample_for_draw(timestamps, values)
         render = {"marker": "", "markersize": 0.0, "alpha": 0.98} if series_key == "heating_profile" else self._render_style()
         style = self._series_style(series_key)
         (line,) = axis.plot(
@@ -879,6 +1612,18 @@ class LivePlotter:
             alpha=render["alpha"],
         )
         return line
+
+    def _downsample_for_draw(self, timestamps: list[datetime], values: list[float]) -> tuple[list[datetime], list[float]]:
+        n = min(len(timestamps), len(values))
+        if n <= 6000:
+            return timestamps, values
+        step = max(1, n // 5000)
+        ts = timestamps[::step]
+        ys = values[::step]
+        if ts[-1] != timestamps[-1]:
+            ts.append(timestamps[-1])
+            ys.append(values[-1])
+        return ts, ys
 
     def _style_axis(self, axis, *, ylabel: str, color: str, secondary: bool = False) -> None:
         axis.set_facecolor(self._plot_theme.axes_bg)
@@ -917,18 +1662,45 @@ class LivePlotter:
     def _style_legend(self, axis, handles) -> None:
         if not handles:
             return
+        is_dtg = self._axis_role(axis) == "dtg"
+        axis_role = self._axis_role(axis)
+        legend_kwargs = {
+            "handles": handles,
+            "facecolor": self._plot_theme.legend_bg,
+            "edgecolor": self._plot_theme.legend_edge,
+            "framealpha": 0.9,
+            "fontsize": max(8, self._tick_size - 2) if is_dtg else max(10, self._tick_size),
+            "labelspacing": 0.28 if is_dtg else 0.45,
+            "handlelength": 1.25 if is_dtg else 1.6,
+            "borderpad": 0.35 if is_dtg else 0.4,
+            "handletextpad": 0.45 if is_dtg else 0.8,
+            "columnspacing": 0.6,
+        }
+        if axis_role in self._legend_locs:
+            legend_kwargs.update({"loc": self._legend_locs[axis_role]})
+        elif is_dtg:
+            legend_kwargs.update({"loc": "center left", "bbox_to_anchor": (1.02, 0.5)})
+        else:
+            legend_kwargs.update({"loc": "upper left"})
+        if is_dtg:
+            for handle in handles:
+                label = str(handle.get_label())
+                if len(label) > 30:
+                    handle.set_label("\n".join(textwrap.wrap(label, width=32)))
         legend = axis.legend(
-            handles=handles,
-            loc="upper left",
-            facecolor=self._plot_theme.legend_bg,
-            edgecolor=self._plot_theme.legend_edge,
-            framealpha=0.95,
-            fontsize=max(10, self._tick_size),
-            labelspacing=0.45,
-            handlelength=1.6,
+            **legend_kwargs,
         )
+        self._enable_legend_drag(legend)
         for text in legend.get_texts():
             text.set_color(self._plot_theme.legend_text)
+
+    def _enable_legend_drag(self, legend) -> None:
+        if legend is None:
+            return
+        try:
+            legend.set_draggable(True, use_blit=False, update="loc")
+        except Exception:
+            return
 
     def _apply_analysis_overlays(self, mass_axis, temp_axis) -> None:
         if self._stage_analysis_enabled:
@@ -1151,9 +1923,10 @@ class LivePlotter:
         return None
 
     def _dtg_extreme(self) -> str:
-        main_peak = self._dtg_analysis().get("main_peak")
+        analysis = self._dtg_analysis()
+        main_peak = analysis.get("main_peak")
         if main_peak is None:
-            return "--"
+            return "идёт анализ"
         peak = float(main_peak["value"])
         return f"{peak:.4f} {self._dtg_unit()}"
 
@@ -1323,37 +2096,64 @@ class LivePlotter:
             timestamps, values, smooth=self._smooth_enabled if smooth is None else smooth
         )
 
-    def _dtg_analysis(self) -> dict[str, object]:
-        return detect_dtg_peaks(
-            list(self.mass_timestamps),
-            self._dtg_values(
-                list(self.mass_timestamps),
-                self._filtered_values(list(self.masses), series_key="mass"),
-                smooth=False,
-            ),
+    def _cumulative_dtg_values(
+        self,
+        timestamps: list[datetime],
+        values: list[float],
+        *,
+        smooth: bool | None = None,
+    ) -> list[float]:
+        return build_cumulative_dtg_values(
+            timestamps,
+            values,
+            window_seconds=float(self._dtg_window_seconds),
+            smooth=self._smooth_enabled if smooth is None else smooth,
         )
+
+    def _dtg_analysis(self) -> dict[str, object]:
+        cached = self._get_dtg_result()
+        if cached is not None:
+            return dict(cached["analysis"])
+        return {
+            "peaks": [],
+            "main_peak": None,
+            "main_peaks": [],
+            "mean": None,
+        }
 
     def _dtg_summary(self) -> dict[str, str]:
         analysis = self._dtg_analysis()
         mean_value = analysis.get("mean")
         main_peak = analysis.get("main_peak")
+        main_peaks = list(analysis.get("main_peaks", []))
         peaks = analysis.get("peaks", [])
         if mean_value is None:
-            mean_text = "--"
+            mean_text = "идёт анализ"
         else:
             mean_text = f"{float(mean_value):.4f} {self._dtg_unit()}"
         if main_peak is None:
-            main_peak_text = "--"
+            main_peak_text = "идёт анализ"
         else:
-            main_peak_text = (
-                f"{float(main_peak['value']):.4f} {self._dtg_unit()} "
-                f"({self._format_summary_timestamp(main_peak['timestamp'])})"
-            )
+            lines = []
+            for index, peak in enumerate(main_peaks or [main_peak], start=1):
+                cumulative = float(peak.get("cumulative_change", 0.0))
+                value = float(peak["value"])
+                shown_value = abs(value) if self._dtg_abs_enabled else value
+                lines.append(
+                    f"{index}. {shown_value:.4f} {self._dtg_unit()} "
+                    f"({self._format_summary_timestamp(peak['timestamp'])}, "
+                    f"накопление {cumulative:+.4f} г)"
+                )
+            main_peak_text = "\n".join(lines)
         peak_lines = []
         for index, peak in enumerate(peaks, start=1):
+            cumulative = float(peak.get("cumulative_change", 0.0))
+            start = self._format_summary_timestamp(peak.get("start"))
+            end = self._format_summary_timestamp(peak.get("end"))
             peak_lines.append(
-                f"{index}. {float(peak['value']):.4f} {self._dtg_unit()} "
-                f"в {self._format_summary_timestamp(peak['timestamp'])}"
+                f"{index}. {(abs(float(peak['value'])) if self._dtg_abs_enabled else float(peak['value'])):.4f} {self._dtg_unit()} "
+                f"в {self._format_summary_timestamp(peak['timestamp'])}; "
+                f"накопление {cumulative:+.4f} г; участок {start} - {end}"
             )
         return {
             "mean_dtg": mean_text,
@@ -1519,11 +2319,29 @@ class LivePlotter:
         guides[2].set_visible(True)
 
     def _on_mouse_move(self, event) -> None:
+        if self._active_dtg_label_key is not None:
+            self._drag_dtg_label(event)
+            return
+        if self._subplot_resize_active:
+            self._resize_subplot_right(event)
+            return
         if self._time_span_pick_callback is not None and event.inaxes is not None and event.xdata is not None:
             hover = self._coerce_datetime(mdates.num2date(event.xdata))
             if hover is not None and hover != self._time_span_hover:
                 self._time_span_hover = hover
                 self._render_current_view()
+            return
+        if self._pick_dtg_label(event) is not None:
+            try:
+                self.canvas_widget.configure(cursor="fleur")
+            except Exception:
+                pass
+            return
+        if self._is_near_subplot_right_edge(event):
+            try:
+                self.canvas_widget.configure(cursor="sb_h_double_arrow")
+            except Exception:
+                pass
             return
         if self._markers_enabled and event.inaxes is not None and event.x is not None and event.y is not None:
             picked = self._pick_marker_label(event)
@@ -1567,6 +2385,26 @@ class LivePlotter:
             self.canvas.draw_idle()
 
     def _on_mouse_click(self, event) -> None:
+        if self._view_mode == self.VIEW_DTG and getattr(event, "button", None) == 3:
+            self._open_dtg_context_menu(event)
+            return
+        if getattr(event, "button", None) == 1:
+            picked_label = self._pick_dtg_label(event)
+            if picked_label is not None:
+                self._active_dtg_label_key = picked_label
+                self._active_dtg_dragging = True
+                try:
+                    self.canvas_widget.configure(cursor="fleur")
+                except Exception:
+                    pass
+                return
+        if getattr(event, "button", None) == 1 and self._is_near_subplot_right_edge(event):
+            self._subplot_resize_active = True
+            try:
+                self.canvas_widget.configure(cursor="sb_h_double_arrow")
+            except Exception:
+                pass
+            return
         if getattr(event, "button", None) == 3 and self._zoom_active:
             self.reset_view()
             return
@@ -1625,9 +2463,187 @@ class LivePlotter:
         self._render_current_view()
 
     def _on_mouse_release(self, _event) -> None:
+        if self._active_dtg_label_key is not None:
+            self._active_dtg_label_key = None
+            self._active_dtg_dragging = False
+            try:
+                self.canvas_widget.configure(cursor="")
+            except Exception:
+                pass
+            return
+        if self._subplot_resize_active:
+            self._subplot_resize_active = False
+            try:
+                self.canvas_widget.configure(cursor="")
+            except Exception:
+                pass
+            return
         self._active_marker_label = None
+        # Запоминаем позицию перетянутой легенды для каждого режима оси.
+        try:
+            for axis in self.axes:
+                legend = axis.get_legend()
+                if legend is None:
+                    continue
+                role = self._axis_role(axis)
+                loc = getattr(legend, "_loc", None)
+                if role and loc is not None:
+                    self._legend_locs[role] = loc
+        except Exception:
+            pass
         if self._zoom_active or self._pan_active or self._viewport_locked:
             self._capture_current_viewport()
+
+    def _dtg_peak_key(self, peak: dict[str, object]) -> str:
+        timestamp = peak.get("timestamp")
+        if isinstance(timestamp, datetime):
+            return timestamp.isoformat()
+        return str(timestamp)
+
+    def _pick_dtg_label(self, event) -> str | None:
+        if event is None or event.x is None or event.y is None:
+            return None
+        renderer = None
+        try:
+            renderer = self.canvas.get_renderer()
+        except Exception:
+            renderer = None
+        for key, annotation in reversed(self._dtg_label_artists):
+            try:
+                contains, _ = annotation.contains(event)
+                if contains:
+                    return key
+            except Exception:
+                pass
+            if renderer is None:
+                continue
+            try:
+                bbox = annotation.get_window_extent(renderer=renderer).expanded(1.12, 1.25)
+            except Exception:
+                continue
+            if bbox.contains(event.x, event.y):
+                return key
+            try:
+                text_xy = annotation.get_window_extent(renderer=renderer).get_points().mean(axis=0)
+                dx = float(event.x) - float(text_xy[0])
+                dy = float(event.y) - float(text_xy[1])
+                if (dx * dx + dy * dy) <= (26.0 * 26.0):
+                    return key
+            except Exception:
+                pass
+        return None
+
+    def _drag_dtg_label(self, event) -> None:
+        if event is None or event.x is None or event.y is None or self._active_dtg_label_key is None:
+            return
+        annotation = next(
+            (artist for key, artist in self._dtg_label_artists if key == self._active_dtg_label_key),
+            None,
+        )
+        if annotation is None or annotation.axes is None:
+            return
+        anchor_x, anchor_y = annotation.xy
+        try:
+            if isinstance(anchor_x, datetime):
+                anchor_x = mdates.date2num(anchor_x)
+            anchor_x = float(anchor_x)
+            anchor_y = float(anchor_y)
+            point_x, point_y = annotation.axes.transData.transform((anchor_x, anchor_y))
+        except Exception:
+            return
+        dpi = max(1.0, float(self.figure.dpi))
+        offset = ((event.x - point_x) * 72.0 / dpi, (event.y - point_y) * 72.0 / dpi)
+        self._dtg_label_offsets[self._active_dtg_label_key] = offset
+        annotation.set_position(offset)
+        self.canvas.draw_idle()
+
+    def _open_dtg_context_menu(self, event) -> None:
+        try:
+            menu = Menu(self.canvas_widget, tearoff=False)
+            picked_key = self._pick_dtg_label(event)
+            if picked_key is not None:
+                menu.add_command(
+                    label="Удалить маркер/подсказку",
+                    command=lambda key=picked_key: self._delete_dtg_peak_marker(key),
+                )
+            else:
+                menu.add_command(
+                    label="Создать маркер",
+                    command=lambda ev=event: self._create_dtg_manual_marker(ev),
+                )
+            menu.add_command(
+                label="Сброс удалённых авто-маркеров",
+                command=self._reset_deleted_dtg_markers,
+            )
+            menu.add_separator()
+            menu.add_command(
+                label=("Скрыть значимые пики" if self._dtg_show_significant else "Показать значимые пики"),
+                command=self._toggle_dtg_significant_peaks,
+            )
+            menu.add_command(
+                label=("Скрыть главные события" if self._dtg_show_main_events else "Показать главные события"),
+                command=self._toggle_dtg_main_events,
+            )
+            menu.tk_popup(int(getattr(event, "guiEvent", None).x_root) if getattr(event, "guiEvent", None) else 0, int(getattr(event, "guiEvent", None).y_root) if getattr(event, "guiEvent", None) else 0)
+            menu.grab_release()
+        except Exception:
+            pass
+
+    def _delete_dtg_peak_marker(self, peak_key: str) -> None:
+        self._dtg_deleted_peak_keys.add(peak_key)
+        self._render_current_view()
+
+    def _reset_deleted_dtg_markers(self) -> None:
+        self._dtg_deleted_peak_keys.clear()
+        self._render_current_view()
+
+    def _toggle_dtg_significant_peaks(self) -> None:
+        self._dtg_show_significant = not self._dtg_show_significant
+        self._series_visibility["dtg_peaks"] = self._dtg_show_significant
+        self._render_current_view()
+
+    def _toggle_dtg_main_events(self) -> None:
+        self._dtg_show_main_events = not self._dtg_show_main_events
+        self._render_current_view()
+
+    def _create_dtg_manual_marker(self, event) -> None:
+        analysis = self._dtg_analysis()
+        timestamps = list(analysis.get("timestamps", []))
+        trend_values = list(analysis.get("trend_values", []))
+        if not timestamps or not trend_values:
+            return
+        clicked = None
+        if event is not None and event.xdata is not None:
+            clicked = self._coerce_datetime(mdates.num2date(event.xdata))
+        if clicked is None:
+            return
+        nearest_idx = min(range(len(timestamps)), key=lambda i: abs((timestamps[i] - clicked).total_seconds()))
+        value = float(trend_values[nearest_idx]) if nearest_idx < len(trend_values) else 0.0
+        self._dtg_manual_markers.append(
+            {"timestamp": timestamps[nearest_idx], "value": value}
+        )
+        self._render_current_view()
+
+    def _is_near_subplot_right_edge(self, event) -> bool:
+        if event is None or event.x is None or event.y is None or not self.axes:
+            return False
+        axis = event.inaxes or self.axes[0]
+        bbox = axis.bbox
+        if not (bbox.y0 <= event.y <= bbox.y1):
+            return False
+        return abs(event.x - bbox.x1) <= max(7.0, 8.0 * self._scale)
+
+    def _resize_subplot_right(self, event) -> None:
+        if event is None or event.x is None:
+            return
+        width = max(1.0, float(self.figure.bbox.width))
+        left = float(self.figure.subplotpars.left)
+        maximum = 0.88 if self._view_mode == self.VIEW_DTG else 0.96
+        minimum = min(maximum - 0.05, left + 0.38)
+        right = min(maximum, max(minimum, event.x / width))
+        self._subplot_right_override = right
+        self.figure.subplots_adjust(right=right)
+        self.canvas.draw_idle()
 
     def _reset_toolbar_modes(self) -> None:
         if self._zoom_active:

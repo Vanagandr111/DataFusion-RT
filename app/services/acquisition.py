@@ -83,14 +83,29 @@ class AcquisitionController:
         self.logger.info("Acquisition started.")
         return True
 
-    def stop(self) -> None:
+    def stop(self) -> bool:
         self._stop_event.set()
-        if self._thread is not None:
-            self._thread.join(timeout=max(2.0, self.config.app.poll_interval_sec + 1.0))
-            self._thread = None
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout=max(2.0, self.config.app.poll_interval_sec + 1.0))
 
         self._close_readers()
+
+        if thread is not None and thread.is_alive():
+            self.logger.warning(
+                "Acquisition thread did not stop after the first wait; readers were closed, waiting again."
+            )
+            thread.join(timeout=1.0)
+            if thread.is_alive():
+                self.logger.error(
+                    "Acquisition thread is still alive after stop. Keeping controller marked as running to avoid opening duplicate COM-port readers."
+                )
+                return False
+
+        if self._thread is thread:
+            self._thread = None
         self.logger.info("Acquisition stopped.")
+        return True
 
     def tare_scale(self) -> bool:
         if self._scale_reader is None:
@@ -122,26 +137,35 @@ class AcquisitionController:
         while not self._stop_event.is_set():
             cycle_started = time.monotonic()
             polled_any = False
-            try:
-                now = time.monotonic()
-                if self._scale_reader and self.config.scale.enabled and now >= self._runtime_state.next_scale_poll_at:
+            now = time.monotonic()
+            if self._scale_reader and self.config.scale.enabled and now >= self._runtime_state.next_scale_poll_at:
+                try:
                     mass = self._scale_reader.read_mass()
                     polled_any = True
                     self._runtime_state.next_scale_poll_at = now + scale_poll_interval(self.config)
                     self._runtime_state.record_mass(mass)
+                except Exception:
+                    self._runtime_state.next_scale_poll_at = time.monotonic() + scale_poll_interval(self.config)
+                    self.logger.exception("Unexpected error while reading scale. Furnace polling will continue.")
 
-                if self._furnace_reader and self.config.furnace.enabled and now >= self._runtime_state.next_furnace_poll_at:
+            now = time.monotonic()
+            if self._furnace_reader and self.config.furnace.enabled and now >= self._runtime_state.next_furnace_poll_at:
+                try:
                     pv, sv = read_furnace_temperatures(self._furnace_reader)
                     polled_any = True
                     self._runtime_state.next_furnace_poll_at = now + furnace_poll_interval(self.config)
                     self._runtime_state.record_furnace(pv, sv)
+                except Exception:
+                    self._runtime_state.next_furnace_poll_at = time.monotonic() + furnace_poll_interval(self.config)
+                    self.logger.exception("Unexpected error while reading furnace.")
 
-                if polled_any:
+            if polled_any:
+                try:
                     record = self._runtime_state.build_record()
                     self._csv_logger.append(record)
                     self._events.put(self._build_snapshot(record))
-            except Exception:
-                self.logger.exception("Unexpected error inside the acquisition loop.")
+                except Exception:
+                    self.logger.exception("Unexpected error while publishing acquisition snapshot.")
 
             remaining = next_wait_seconds(self.config, self._runtime_state, cycle_started)
             if remaining > 0:

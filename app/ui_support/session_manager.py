@@ -43,22 +43,21 @@ def ensure_autosave_session_path(app) -> Path:
 
 
 def build_table_export_frame(app) -> pd.DataFrame:
-    """Строит DataFrame для экспорта с учетом формата времени и фильтрации."""
+    """Строит DataFrame для экспорта с учетом формата времени и видимых колонок таблицы."""
     from app.services.plot_series_helpers import format_timestamp, coerce_timestamp
 
     # Получаем формат времени
     time_format = getattr(app.config_data.app, "time_format", "absolute")
     start_time = app._session_started_at if hasattr(app, "_session_started_at") else None
 
-    # Применяем фильтр к записям
-    records = app.measurement_records
-    if hasattr(app, "data_filter"):
-        # Проверяем, включены ли фильтры
-        if (app.data_filter.anti_spam_enabled or
-            app.data_filter.anti_glitch_enabled or
-            app.data_filter.step_filter_enabled):
-            records = app.data_filter.filter_records(records)
-            app.logger.info(f"Фильтрация при экспорте: {len(app.measurement_records)} → {len(records)} записей")
+    # Экспорт должен сохранять фактические данные сессии без дополнительной
+    # пост-фильтрации, иначе в файле может остаться только несколько точек.
+    records_lock = getattr(app, "_measurement_records_lock", None)
+    if records_lock is not None:
+        with records_lock:
+            records = list(app.measurement_records)
+    else:
+        records = list(app.measurement_records)
 
     # Отладочный вывод
     app.logger.info(f"build_table_export_frame: time_format={time_format}, start_time={start_time}, records_count={len(records)}")
@@ -98,8 +97,34 @@ def build_table_export_frame(app) -> pd.DataFrame:
             }
         )
         rows.append(row)
+    frame = pd.DataFrame(rows)
 
-    return pd.DataFrame(rows)
+    # Синхронизация с видимостью колонок в режиме таблицы:
+    # экспортируем только те столбцы, которые пользователь оставил видимыми.
+    key_to_label = {
+        "row_number": "№",
+        "timestamp": "Время",
+        "elapsed_seconds": "Время, с",
+        "mass": "Масса, г",
+        "pv": "Камера PV, °C",
+        "sv": "Термопара SV, °C",
+    }
+    table_vars = getattr(app, "table_column_vars", {}) or {}
+    visible_labels: list[str] = []
+    for key, label in key_to_label.items():
+        if key == "elapsed_seconds":
+            # Эта колонка управляется отдельной кнопкой/переменной.
+            visible = include_elapsed_seconds
+        else:
+            var = table_vars.get(key)
+            visible = bool(var.get()) if var is not None else True
+        if visible:
+            visible_labels.append(label)
+
+    export_columns = [col for col in visible_labels if col in frame.columns]
+    if export_columns:
+        return frame[export_columns]
+    return frame
 
 
 def build_session_data(app) -> dict:

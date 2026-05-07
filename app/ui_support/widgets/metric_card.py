@@ -24,6 +24,8 @@ class MetricCard(tk.Frame):
         self.default_border = "#243140"
         self._action_bg = ""
         self._action_fg = ""
+        self._alert_active = False
+        self._alert_color = "#D14343"
 
         self.top_bar = tk.Frame(self, height=4, bd=0)
         self.top_bar.pack(fill="x", side="top")
@@ -140,6 +142,12 @@ class MetricCard(tk.Frame):
     def set_secondary(self, text: str = "") -> None:
         self.secondary_label.configure(text=text)
 
+    def set_wraplength(self, width: int) -> None:
+        wraplength = max(110, int(width))
+        self.value_label.configure(wraplength=wraplength)
+        self.subtitle_label.configure(wraplength=wraplength)
+        self.secondary_label.configure(wraplength=wraplength)
+
     def configure_action(
         self,
         *,
@@ -165,5 +173,16 @@ class MetricCard(tk.Frame):
             self.action_button.grid_remove()
 
     def pulse(self, color: str) -> None:
+        if self._alert_active:
+            return
         self.configure(highlightbackground=color)
         self.after(260, lambda: self.configure(highlightbackground=self.default_border))
+
+    def set_alert_state(self, enabled: bool, *, color: str | None = None) -> None:
+        self._alert_active = bool(enabled)
+        if color:
+            self._alert_color = color
+        if self._alert_active:
+            self.configure(highlightbackground=self._alert_color)
+        else:
+            self.configure(highlightbackground=self.default_border)

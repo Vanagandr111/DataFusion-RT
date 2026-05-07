@@ -132,6 +132,45 @@ def dtg_values(timestamps: list[datetime], values: list[float], *, smooth: bool)
     return smooth_values(result) if smooth else result
 
 
+def cumulative_dtg_values(
+    timestamps: list[datetime],
+    values: list[float],
+    *,
+    window_seconds: float = 60.0,
+    smooth: bool = False,
+) -> list[float]:
+    result: list[float] = []
+    if window_seconds <= 0:
+        window_seconds = 60.0
+
+    for index, (timestamp, value) in enumerate(zip(timestamps, values)):
+        if math.isnan(value):
+            result.append(math.nan)
+            continue
+
+        base_index: int | None = None
+        for probe in range(index - 1, -1, -1):
+            if math.isnan(values[probe]):
+                continue
+            elapsed = (timestamp - timestamps[probe]).total_seconds()
+            if elapsed <= 0:
+                continue
+            base_index = probe
+            if elapsed >= window_seconds:
+                break
+
+        if base_index is None:
+            result.append(math.nan)
+            continue
+
+        delta_minutes = (timestamp - timestamps[base_index]).total_seconds() / 60.0
+        result.append(
+            math.nan if delta_minutes <= 0 else (value - values[base_index]) / delta_minutes
+        )
+
+    return smooth_values(result, window=5) if smooth else result
+
+
 def dtg_trend_values(values: list[float], *, window: int = 9) -> list[float]:
     return smooth_values(values, window=max(3, window))
 
@@ -140,7 +179,7 @@ def detect_dtg_peaks(
     timestamps: list[datetime],
     values: list[float],
     *,
-    max_peaks: int = 5,
+    max_peaks: int = 6,
     min_spacing_seconds: float = 75.0,
 ) -> dict[str, object]:
     finite_points = [
@@ -153,6 +192,7 @@ def detect_dtg_peaks(
             "current": None,
             "mean": None,
             "main_peak": None,
+            "main_peaks": [],
             "peaks": [],
             "peak_count": 0,
             "threshold": None,
@@ -161,27 +201,27 @@ def detect_dtg_peaks(
     current = finite_points[-1][2]
     mean_value = sum(value for _, _, value in finite_points) / len(finite_points)
     abs_values = sorted(abs(value) for _, _, value in finite_points)
-    strongest = abs_values[-1]
+    percentile_70 = _percentile(abs_values, 0.70)
     percentile_85 = _percentile(abs_values, 0.85)
-    threshold = max(0.02, strongest * 0.33, percentile_85 * 0.9)
+    threshold = max(0.02, percentile_70 * 0.9, percentile_85 * 0.7)
 
-    candidates: list[dict[str, object]] = []
-    for index in range(1, len(values) - 1):
-        value = values[index]
-        if math.isnan(value) or abs(value) < threshold:
-            continue
-        left = _nearest_finite_neighbor(values, index, step=-1)
-        right = _nearest_finite_neighbor(values, index, step=1)
-        if left is None or right is None:
-            continue
-        if abs(value) >= abs(left) and abs(value) >= abs(right):
-            candidates.append(
-                {
-                    "index": index,
-                    "timestamp": timestamps[index],
-                    "value": value,
-                }
-            )
+    candidates = _dtg_peak_events(timestamps, values, threshold)
+    total_seconds = (
+        max(1.0, (timestamps[-1] - timestamps[0]).total_seconds())
+        if len(timestamps) > 1
+        else 1.0
+    )
+    min_duration_seconds = max(12.0, total_seconds * 0.003)
+    min_cumulative_change = max(0.01, threshold * 0.65)
+    candidates = [
+        item
+        for item in candidates
+        if float(item.get("duration_seconds", 0.0)) >= min_duration_seconds
+        and (
+            abs(float(item.get("cumulative_change", 0.0))) >= min_cumulative_change
+            or abs(float(item.get("value", 0.0))) >= threshold * 1.4
+        )
+    ]
 
     if not candidates:
         main_index, main_timestamp, main_value = max(
@@ -191,21 +231,34 @@ def detect_dtg_peaks(
             "index": main_index,
             "timestamp": main_timestamp,
             "value": main_value,
+            "start": main_timestamp,
+            "end": main_timestamp,
+            "duration_seconds": 0.0,
+            "cumulative_change": 0.0,
         }
         return {
             "current": current,
             "mean": mean_value,
             "main_peak": main_peak,
+            "main_peaks": [main_peak],
             "peaks": [main_peak],
             "peak_count": 1,
             "threshold": threshold,
         }
 
+    dynamic_spacing = max(min_spacing_seconds, total_seconds / 30.0)
     selected: list[dict[str, object]] = []
-    for candidate in sorted(candidates, key=lambda item: abs(float(item["value"])), reverse=True):
+    for candidate in sorted(
+        candidates,
+        key=lambda item: (
+            abs(float(item.get("cumulative_change", 0.0))),
+            abs(float(item["value"])),
+        ),
+        reverse=True,
+    ):
         candidate_time = candidate["timestamp"]
         if any(
-            abs((candidate_time - peak["timestamp"]).total_seconds()) < min_spacing_seconds
+            abs((candidate_time - peak["timestamp"]).total_seconds()) < dynamic_spacing
             for peak in selected
         ):
             continue
@@ -214,15 +267,95 @@ def detect_dtg_peaks(
             break
 
     selected.sort(key=lambda item: item["timestamp"])
-    main_peak = max(selected, key=lambda item: abs(float(item["value"])))
+    main_peak = max(
+        selected,
+        key=lambda item: (
+            abs(float(item.get("cumulative_change", 0.0))),
+            abs(float(item["value"])),
+        ),
+    )
+    main_strength = abs(float(main_peak.get("cumulative_change", 0.0)))
+    main_threshold = max(main_strength * 0.35, 0.2)
+    main_peaks = [
+        peak
+        for peak in selected
+        if abs(float(peak.get("cumulative_change", 0.0))) >= main_threshold
+    ]
     return {
         "current": current,
         "mean": mean_value,
         "main_peak": main_peak,
+        "main_peaks": main_peaks,
         "peaks": selected,
         "peak_count": len(selected),
         "threshold": threshold,
     }
+
+
+def _dtg_peak_events(
+    timestamps: list[datetime],
+    values: list[float],
+    threshold: float,
+) -> list[dict[str, object]]:
+    candidates: list[dict[str, object]] = []
+    start_index: int | None = None
+    current_sign = 0
+
+    def flush(end_index: int) -> None:
+        nonlocal start_index, current_sign
+        if start_index is None:
+            return
+        segment_indices = [
+            index
+            for index in range(start_index, end_index + 1)
+            if 0 <= index < len(values) and not math.isnan(values[index])
+        ]
+        start_index = None
+        current_sign = 0
+        if not segment_indices:
+            return
+
+        peak_index = max(segment_indices, key=lambda index: abs(values[index]))
+        cumulative_change = 0.0
+        for index in segment_indices:
+            if index <= 0 or math.isnan(values[index]):
+                continue
+            delta_minutes = (timestamps[index] - timestamps[index - 1]).total_seconds() / 60.0
+            if delta_minutes > 0:
+                cumulative_change += values[index] * delta_minutes
+
+        first_index = segment_indices[0]
+        last_index = segment_indices[-1]
+        candidates.append(
+            {
+                "index": peak_index,
+                "timestamp": timestamps[peak_index],
+                "value": values[peak_index],
+                "start": timestamps[first_index],
+                "end": timestamps[last_index],
+                "duration_seconds": max(
+                    0.0, (timestamps[last_index] - timestamps[first_index]).total_seconds()
+                ),
+                "cumulative_change": cumulative_change,
+            }
+        )
+
+    for index, value in enumerate(values):
+        if math.isnan(value) or abs(value) < threshold:
+            flush(index - 1)
+            continue
+        sign = 1 if value > 0 else -1
+        if start_index is None:
+            start_index = index
+            current_sign = sign
+            continue
+        if sign != current_sign:
+            flush(index - 1)
+            start_index = index
+            current_sign = sign
+    flush(len(values) - 1)
+
+    return candidates
 
 
 def _nearest_finite_neighbor(values: list[float], index: int, *, step: int) -> float | None:

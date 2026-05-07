@@ -1,6 +1,6 @@
 scale:
   enabled: true
-  port: COM4
+  port: COM20
   baudrate: 9600
   timeout: 1.0
   mode: continuous
@@ -9,7 +9,7 @@ scale:
   p1_poll_interval_sec: 0.1
 furnace:
   enabled: true
-  port: COM11
+  port: COM16
   baudrate: 9600
   bytesize: 7
   parity: E
@@ -19,6 +19,8 @@ furnace:
   register_pv: 90
   register_sv: 91
   scale_factor: 0.1
+  register_mode_pv: 4
+  register_mode_sv: 4
   driver: dk518
   access_mode: read_only
   read_groups:
@@ -68,12 +70,14 @@ app:
   poll_interval_sec: 1.0
   csv_path: data/measurements.csv
   log_path: logs/app.log
+  session_save_format: v2
   max_points_on_plot: 500
   auto_detect_ports: true
-  test_mode: true
+  test_mode: false
   test_mode_scope: all
   autosave_settings: true
   enable_file_logging: false
+  log_device_raw_data: true
   theme: dark
   start_maximized: true
   fullscreen: false
@@ -82,7 +86,7 @@ app:
   plot_styles:
     mass:
       color: '#0F766E'
-      linewidth: 2.15
+      linewidth: 2.5
       linestyle: --
     temperature:
       color: '#C2410C'
@@ -93,6 +97,11 @@ app:
       linewidth: 2.15
       linestyle: '-'
   plot_autoscale_enabled: true
-  plot_manual_x_seconds: 1000.0
-  plot_manual_y_span: 500.0
-  plot_y_headroom: 150.0
+  plot_manual_x_seconds: 10.0
+  plot_manual_y_span: 1.0
+  plot_y_headroom: 1.0
+  dtg_mode: bertin
+  dtg_window_seconds: 60.0
+  dtg_show_zones: true
+  dtg_show_significant_peaks: true
+  dtg_show_main_events: true

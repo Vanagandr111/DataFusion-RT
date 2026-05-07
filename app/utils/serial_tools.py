@@ -1,8 +1,18 @@
 from __future__ import annotations
 
-from serial.tools import list_ports
+import sys
 
 from app.models import PortInfo
+
+try:
+    from serial.tools import list_ports as _list_ports
+except Exception:
+    _list_ports = None
+
+try:
+    import winreg
+except Exception:
+    winreg = None
 
 
 def port_display_label(port: PortInfo) -> str:
@@ -40,25 +50,14 @@ def detect_preferred_ports(ports: list[PortInfo]) -> dict[str, PortInfo]:
         scale_score = 0
         serial_like = False
 
-        if any(
-            token in haystack
-            for token in (
-                "rs-485",
-                "rs485",
-                "485",
-                "usb-serial",
-                "usb serial",
-                "uart",
-                "wch",
-                "ch340",
-                "qinheng",
-                "ftdi",
-            )
-        ):
-            furnace_score += 3
+        if any(token in haystack for token in ("rs-485", "rs485", "485")):
+            furnace_score += 6
             serial_like = True
         if any(token in haystack for token in ("modbus", "converter", "adapter")):
             furnace_score += 2
+        if any(token in haystack for token in ("usb-serial", "usb serial", "uart", "wch", "ch340", "qinheng", "ftdi")):
+            furnace_score += 1
+            serial_like = True
         if "bluetooth" in haystack:
             furnace_score -= 5
 
@@ -89,12 +88,11 @@ def detect_preferred_ports(ports: list[PortInfo]) -> dict[str, PortInfo]:
         ):
             scale_score += 2
             serial_like = True
-        if any(
-            token in haystack
-            for token in ("ch340", "wch", "ftdi", "uart", "serial port")
-        ):
-            scale_score += 1
+        if any(token in haystack for token in ("ch340", "wch", "ftdi", "uart", "serial port", "usb-serial")):
+            scale_score += 2
             serial_like = True
+        if any(token in haystack for token in ("rs-485", "rs485", "485")):
+            scale_score -= 2
         if "bluetooth" in haystack:
             scale_score -= 5
 
@@ -153,8 +151,11 @@ def detect_preferred_ports(ports: list[PortInfo]) -> dict[str, PortInfo]:
 
 
 def list_available_ports() -> list[PortInfo]:
+    if _list_ports is None:
+        return _list_available_ports_fallback()
+
     ports: list[PortInfo] = []
-    for item in list_ports.comports():
+    for item in _list_ports.comports():
         ports.append(
             PortInfo(
                 device=item.device,
@@ -162,6 +163,42 @@ def list_available_ports() -> list[PortInfo]:
                 hwid=item.hwid or "n/a",
             )
         )
+    return ports
+
+
+def _list_available_ports_fallback() -> list[PortInfo]:
+    if sys.platform != "win32" or winreg is None:
+        return []
+    return _list_available_ports_from_registry()
+
+
+def _list_available_ports_from_registry() -> list[PortInfo]:
+    ports: list[PortInfo] = []
+    try:
+        key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DEVICEMAP\SERIALCOMM")
+    except OSError:
+        return ports
+
+    seen: set[str] = set()
+    index = 0
+    while True:
+        try:
+            name, value, _kind = winreg.EnumValue(key, index)
+        except OSError:
+            break
+        index += 1
+        device = str(value).strip()
+        if not device or device.upper() in seen:
+            continue
+        seen.add(device.upper())
+        ports.append(
+            PortInfo(
+                device=device,
+                description="COM-порт (fallback registry scan)",
+                hwid=name or "registry",
+            )
+        )
+    ports.sort(key=lambda port: port.device.upper())
     return ports
 
 

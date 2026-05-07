@@ -28,6 +28,7 @@ class ScaleReader:
         self._test_started = time.monotonic()
         self._next_connect_attempt_at = 0.0
         self._unparsed_line_count = 0
+        self._binary_stream_count = 0
         self._last_polled_mass: float | None = None
         self._last_poll_at = 0.0
         self._last_valid_mass_at = 0.0
@@ -49,6 +50,7 @@ class ScaleReader:
             self._serial = open_scale_serial(self.config)
             self._next_connect_attempt_at = 0.0
             self._unparsed_line_count = 0
+            self._binary_stream_count = 0
             self.logger.info("Подключение к весам открыто на %s", self.config.port)
             return True
         except serial.SerialException as exc:
@@ -219,7 +221,7 @@ class ScaleReader:
                 self._last_valid_mass_at = time.monotonic()
                 latest_mass = mass
             else:
-                self._log_unparsed_line(raw_line)
+                self._log_bad_scale_payload(raw_line)
 
         return latest_mass
 
@@ -247,7 +249,7 @@ class ScaleReader:
                 self._last_poll_at = time.monotonic()
                 self._last_valid_mass_at = self._last_poll_at
                 return mass
-            self._log_unparsed_line(raw_line)
+            self._log_bad_scale_payload(raw_line)
 
         self.logger.warning(
             "Весы не вернули распознаваемый ответ после команды %r",
@@ -281,11 +283,45 @@ class ScaleReader:
 
         text = raw.decode("ascii", errors="ignore").strip()
         if text:
-            if self.log_raw_data:
+            if self._looks_like_binary_stream(text):
+                self._log_binary_stream(text)
+            elif self.log_raw_data:
                 self.logger.info("[RAW SCALE] %r", text)
             else:
                 self.logger.debug("Сырые данные весов: %r", text)
         return text or None
+
+    def _log_bad_scale_payload(self, raw_line: str) -> None:
+        if self._looks_like_binary_stream(raw_line):
+            self._log_binary_stream(raw_line)
+        else:
+            self._log_unparsed_line(raw_line)
+
+    def _looks_like_binary_stream(self, raw_line: str) -> bool:
+        if not raw_line:
+            return False
+        control_count = sum(
+            1 for char in raw_line if ord(char) < 32 and char not in "\r\n\t"
+        )
+        if control_count >= 3:
+            return True
+        return raw_line.startswith(("\x01\x03", "\x01\x04", "`")) and len(raw_line) > 8
+
+    def _log_binary_stream(self, raw_line: str) -> None:
+        self._binary_stream_count += 1
+        message = (
+            "Порт весов %s получает бинарный/Modbus-поток, а не текстовый ответ весов. "
+            "Проверьте назначение COM-порта: возможно выбран порт печи или общий RS-485 канал. "
+            "Фрагмент #%s: %r"
+        )
+        if self._binary_stream_count <= 3 or self._binary_stream_count % 20 == 0:
+            self.logger.warning(
+                message, self.config.port, self._binary_stream_count, raw_line[:80]
+            )
+        else:
+            self.logger.debug(
+                message, self.config.port, self._binary_stream_count, raw_line[:80]
+            )
 
     def _log_unparsed_line(self, raw_line: str) -> None:
         self._unparsed_line_count += 1

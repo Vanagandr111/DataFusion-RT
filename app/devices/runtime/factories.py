@@ -4,9 +4,6 @@ import logging
 
 from app.models import AppConfig
 from app.devices.interfaces import FurnaceReaderProtocol, ScaleReaderProtocol
-from app.devices.readers.furnace_reader import FurnaceReader
-from app.devices.readers.passive_furnace_reader import PassiveFurnaceReader
-from app.devices.readers.scale_reader import ScaleReader
 
 
 def create_scale_reader(
@@ -14,6 +11,8 @@ def create_scale_reader(
     *,
     logger: logging.Logger,
 ) -> ScaleReaderProtocol:
+    from app.devices.readers.scale_reader import ScaleReader
+
     return ScaleReader(
         config.scale,
         test_mode=_scale_test_mode_enabled(config),
@@ -29,12 +28,16 @@ def create_furnace_reader(
 ) -> FurnaceReaderProtocol:
     driver = (config.furnace.driver or "modbus").lower()
     if driver == "dk518":
+        from app.devices.readers.passive_furnace_reader import PassiveFurnaceReader
+
         return PassiveFurnaceReader(
             config.furnace,
             test_mode=_furnace_test_mode_enabled(config),
             logger=logger.getChild("furnace"),
             log_raw_data=config.app.log_device_raw_data,
         )
+    from app.devices.readers.furnace_reader import FurnaceReader
+
     return FurnaceReader(
         config.furnace,
         test_mode=_furnace_test_mode_enabled(config),

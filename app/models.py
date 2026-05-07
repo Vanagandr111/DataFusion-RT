@@ -95,6 +95,11 @@ class ApplicationConfig:
     step_mass_interval_sec: float = 5.0
     step_furnace_pv_interval_sec: float = 5.0
     step_furnace_sv_interval_sec: float = 5.0
+    dtg_mode: str = "decomposition"  # decomposition | bertin
+    dtg_window_seconds: float = 60.0
+    dtg_show_zones: bool = True
+    dtg_show_significant_peaks: bool = True
+    dtg_show_main_events: bool = True
 
 
 @dataclass(slots=True)

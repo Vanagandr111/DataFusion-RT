@@ -22,6 +22,9 @@ def sanitize_series_style(style: dict[str, object] | None) -> dict[str, object]:
 def series_style(plot_theme, series_key: str, overrides: dict[str, dict[str, object]]) -> dict[str, object]:
     styles = {
         "mass": {"color": plot_theme.mass_line, "linestyle": "-", "linewidth": 2.15},
+        "dtg_raw": {"color": plot_theme.mass_line, "linestyle": "-", "linewidth": 1.15},
+        "dtg_cumulative": {"color": "#0F766E", "linestyle": "-", "linewidth": 2.2},
+        "dtg_peaks": {"color": "#C2410C", "linestyle": "-", "linewidth": 1.4},
         "temperature": {"color": plot_theme.temp_line, "linestyle": "-", "linewidth": 2.15},
         "thermocouple": {"color": "#F6A04D", "linestyle": "-", "linewidth": 2.15},
         "heating_profile": {"color": "#101010", "linestyle": "-", "linewidth": 2.85},
@@ -33,8 +36,13 @@ def series_style(plot_theme, series_key: str, overrides: dict[str, dict[str, obj
 
 
 def series_display_name(view_mode: str, normalization_enabled: bool, series_key: str, dtg_view: str) -> str:
-    if view_mode == dtg_view and series_key == "mass":
-        return "DTG"
+    if view_mode == dtg_view:
+        if series_key == "dtg_raw":
+            return "Исходные данные DTG"
+        if series_key == "dtg_cumulative":
+            return "Основная DTG"
+        if series_key == "dtg_peaks":
+            return "Пики и подписи DTG"
     names = {
         "mass": "Масса, %" if normalization_enabled else "Масса",
         "temperature": "t Камера PV",

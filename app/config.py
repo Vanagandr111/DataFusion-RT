@@ -104,6 +104,7 @@ def load_config(config_path: str | Path | None = None) -> AppConfig:
             poll_interval_sec=float(app_raw.get("poll_interval_sec", 1.0)),
             csv_path=str(app_raw.get("csv_path", "data/measurements.csv")),
             log_path=str(app_raw.get("log_path", "logs/app.log")),
+            session_save_format=str(app_raw.get("session_save_format", "v2")).strip().lower() or "v2",
             max_points_on_plot=int(app_raw.get("max_points_on_plot", 500)),
             auto_detect_ports=bool(app_raw.get("auto_detect_ports", True)),
             test_mode=bool(app_raw.get("test_mode", False)),
@@ -121,6 +122,11 @@ def load_config(config_path: str | Path | None = None) -> AppConfig:
             plot_manual_x_seconds=float(app_raw.get("plot_manual_x_seconds", 600.0)),
             plot_manual_y_span=float(app_raw.get("plot_manual_y_span", 250.0)),
             plot_y_headroom=float(app_raw.get("plot_y_headroom", 50.0)),
+            dtg_mode=str(app_raw.get("dtg_mode", "decomposition")).strip().lower() or "decomposition",
+            dtg_window_seconds=float(app_raw.get("dtg_window_seconds", 60.0)),
+            dtg_show_zones=bool(app_raw.get("dtg_show_zones", True)),
+            dtg_show_significant_peaks=bool(app_raw.get("dtg_show_significant_peaks", True)),
+            dtg_show_main_events=bool(app_raw.get("dtg_show_main_events", True)),
         ),
     )
 
@@ -197,6 +203,7 @@ def config_to_dict(config: AppConfig) -> dict[str, dict[str, object]]:
             "poll_interval_sec": config.app.poll_interval_sec,
             "csv_path": config.app.csv_path,
             "log_path": config.app.log_path,
+            "session_save_format": config.app.session_save_format,
             "max_points_on_plot": config.app.max_points_on_plot,
             "auto_detect_ports": config.app.auto_detect_ports,
             "test_mode": config.app.test_mode,
@@ -214,6 +221,11 @@ def config_to_dict(config: AppConfig) -> dict[str, dict[str, object]]:
             "plot_manual_x_seconds": config.app.plot_manual_x_seconds,
             "plot_manual_y_span": config.app.plot_manual_y_span,
             "plot_y_headroom": config.app.plot_y_headroom,
+            "dtg_mode": config.app.dtg_mode,
+            "dtg_window_seconds": config.app.dtg_window_seconds,
+            "dtg_show_zones": config.app.dtg_show_zones,
+            "dtg_show_significant_peaks": config.app.dtg_show_significant_peaks,
+            "dtg_show_main_events": config.app.dtg_show_main_events,
         },
     }
 
