@@ -100,6 +100,7 @@ class ApplicationConfig:
     dtg_show_zones: bool = True
     dtg_show_significant_peaks: bool = True
     dtg_show_main_events: bool = True
+    dtg_show_loading_dialog: bool = True
 
 
 @dataclass(slots=True)

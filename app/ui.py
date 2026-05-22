@@ -3,7 +3,9 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import math
 import queue
+import struct
 import threading
 import subprocess
 import time
@@ -200,7 +202,7 @@ class LabForgeApp(tk.Tk):
 
         self._apply_tk_scaling()
         self.title("DataFusion RT")
-        self.minsize(int(1320 * self.ui_scale), int(860 * self.ui_scale))
+        self._apply_main_window_minsize()
         self.configure(bg=self.theme_manager.palette.app_bg)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.bind("<Escape>", self._exit_fullscreen)
@@ -245,6 +247,19 @@ class LabForgeApp(tk.Tk):
         self._measurement_records_lock = threading.RLock()
         self._autosave_thread: threading.Thread | None = None
         self._autosave_stop_event = threading.Event()
+        self._snapshot_buffer: list[AcquisitionSnapshot] = []
+        self._is_32bit_process = struct.calcsize("P") == 4
+        self._max_log_lines_per_tick = 36 if self._is_32bit_process else 60
+        self._summary_refresh_pending = False
+        self._summary_refresh_after_id: str | None = None
+        self._summary_refresh_interval_ms = 1000 if self._is_32bit_process else 350
+        self._dtg_loading_window: tk.Toplevel | None = None
+        self._dtg_loading_after_id: str | None = None
+        self._dtg_loading_cancelled = False
+        if self._is_32bit_process:
+            self.logger.info(
+                "x86-профиль производительности активен: снижены частоты UI/лога для слабых ПК."
+            )
 
         self.setting_vars: dict[str, tk.Variable] = {}
         self._init_setting_vars()
@@ -263,10 +278,43 @@ class LabForgeApp(tk.Tk):
         self._autosave_timer()
 
     def _compute_ui_scale(self) -> float:
-        width = max(1280, self.winfo_screenwidth())
-        height = max(800, self.winfo_screenheight())
-        base_scale = _clamp(min(width / 1680.0, height / 1020.0), 0.95, 1.3)
-        return _clamp(base_scale * float(self.config_data.app.font_scale), 0.9, 1.7)
+        _x, _y, width, height = self._screen_work_area()
+        width = max(800, width)
+        height = max(600, height)
+        base_scale = _clamp(min(width / 1680.0, height / 1020.0), 0.72, 1.3)
+        return _clamp(base_scale * float(self.config_data.app.font_scale), 0.72, 1.7)
+
+    def _screen_work_area(self) -> tuple[int, int, int, int]:
+        area = _windows_work_area()
+        if area is not None:
+            return area
+        return (0, 0, max(640, self.winfo_screenwidth()), max(480, self.winfo_screenheight()))
+
+    def _apply_main_window_minsize(self) -> None:
+        _x, _y, work_w, work_h = self._screen_work_area()
+        target_w = int(1320 * self.ui_scale)
+        target_h = int(860 * self.ui_scale)
+        safe_w = min(target_w, max(520, work_w - 12))
+        safe_h = min(target_h, max(420, work_h - 12))
+        self.minsize(safe_w, safe_h)
+
+    def _fit_window_to_work_area(self) -> None:
+        x, y, work_w, work_h = self._screen_work_area()
+        try:
+            self.update_idletasks()
+            cur_w = max(1, int(self.winfo_width()))
+            cur_h = max(1, int(self.winfo_height()))
+            cur_x = int(self.winfo_x())
+            cur_y = int(self.winfo_y())
+        except Exception:
+            cur_w, cur_h, cur_x, cur_y = work_w, work_h, x, y
+        new_w = min(cur_w, work_w)
+        new_h = min(cur_h, work_h)
+        max_x = x + max(0, work_w - new_w)
+        max_y = y + max(0, work_h - new_h)
+        new_x = min(max(cur_x, x), max_x)
+        new_y = min(max(cur_y, y), max_y)
+        self.geometry(f"{new_w}x{new_h}+{new_x}+{new_y}")
 
     def _apply_tk_scaling(self) -> None:
         try:
@@ -285,14 +333,15 @@ class LabForgeApp(tk.Tk):
                 )
 
         if self.config_data.app.start_maximized:
+            area = _windows_work_area()
             try:
                 self.state("zoomed")
+                self.after_idle(self._fit_window_to_work_area)
                 return
             except Exception:
                 self.logger.debug(
                     "Zoomed window state is not available.", exc_info=True
                 )
-                area = _windows_work_area()
                 if area is not None:
                     x, y, width, height = area
                     self.geometry(f"{width}x{height}+{x}+{y}")
@@ -300,6 +349,7 @@ class LabForgeApp(tk.Tk):
                     width = self.winfo_screenwidth()
                     height = self.winfo_screenheight()
                     self.geometry(f"{width}x{height}+0+0")
+                self.after_idle(self._fit_window_to_work_area)
                 return
 
         area = _windows_work_area()
@@ -696,7 +746,7 @@ class LabForgeApp(tk.Tk):
         )
         self.calc_cursor_clear_button.pack(fill="x", pady=(0, self._pad_y(5)))
         self.plot_zoom_button = self._make_plot_tool_button(
-            tools_body, "🔍", self.toggle_plot_zoom, width=10
+            tools_body, "Приблизить", self.toggle_plot_zoom, width=10
         )
         self.plot_zoom_button.pack(fill="x", pady=(0, self._pad_y(5)))
         ToolTip(self.plot_zoom_button, "Режим увеличения области графика мышью.")
@@ -1215,7 +1265,7 @@ class LabForgeApp(tk.Tk):
         paused = self.plotter.display_paused
         self.plot_pause_button = ttk.Button(
             legend_actions,
-            text="⏸",
+            text="||",
             width=3,
             style="Accent.TButton" if paused else "WindowIcon.TButton",
             command=self.toggle_plot_pause,
@@ -1704,6 +1754,7 @@ class LabForgeApp(tk.Tk):
 
         field_map = {
             "timestamp": ("timestamp", "Время", record.timestamp),
+            "elapsed_seconds": ("elapsed_seconds", "Время, с", self._table_elapsed_seconds(record.timestamp)),
             "mass": ("mass", "Масса, г", record.mass),
             "pv": ("furnace_pv", "Камера PV, °C", record.furnace_pv),
             "sv": ("furnace_sv", "Термопара SV, °C", record.furnace_sv),
@@ -1711,14 +1762,26 @@ class LabForgeApp(tk.Tk):
             "furnace_sv": ("furnace_sv", "Термопара SV, °C", record.furnace_sv),
         }
         if col_key not in field_map:
-            self._set_status("Эта колонка не редактируется. Выберите Время, Масса, Камера PV или Термопара SV.", logging.WARNING)
+            self._set_status("Эта колонка не редактируется. Выберите Время, Время, с, Масса, Камера PV или Термопара SV.", logging.WARNING)
             return
 
         attr_name, title, current_value = field_map[col_key]
+        if self.controller.running and attr_name in {"timestamp", "elapsed_seconds"}:
+            messagebox.showwarning(
+                "Редактирование времени",
+                "Во время активного опроса редактирование времени отключено.\nОстановите измерение и повторите.",
+                parent=self,
+            )
+            return
         if attr_name == "timestamp":
+            current_display = self._format_table_timestamp(record.timestamp)
             raw_time = simpledialog.askstring(
                 "Редактирование времени",
-                f"{title}\nТекущее значение: {current_value}\nВведите новое время (ISO, например 2026-05-06T17:00:00):",
+                (
+                    f"{title}\nТекущее значение: {current_display}\n"
+                    "Введите новое время в текущем формате таблицы.\n"
+                    "Поддерживается также ISO (например 2026-05-06T17:00:00)."
+                ),
                 parent=self,
             )
             if raw_time is None:
@@ -1727,11 +1790,54 @@ class LabForgeApp(tk.Tk):
             if not new_time:
                 messagebox.showerror("Некорректный ввод", "Время не может быть пустым.", parent=self)
                 return
-            updated = dataclasses.replace(record, timestamp=new_time)
+            try:
+                parsed_time = self._parse_table_timestamp_input(
+                    new_time,
+                    row_index=index,
+                    current_raw_timestamp=record.timestamp,
+                )
+                self._validate_timestamp_edit_order(records, index, parsed_time)
+            except ValueError as exc:
+                messagebox.showerror("Некорректный ввод", str(exc), parent=self)
+                return
+            updated = dataclasses.replace(
+                record,
+                timestamp=parsed_time.isoformat(timespec="milliseconds"),
+            )
             records[index] = updated
             self._reload_records_after_table_edit(
                 records,
-                status=f"Значение обновлено: {title} = {new_time}",
+                status=f"Значение обновлено: {title} = {self._format_table_timestamp(updated.timestamp)}",
+                action_reason=f"Ручное редактирование: {title}",
+            )
+            return
+        if attr_name == "elapsed_seconds":
+            current_seconds = self._table_elapsed_seconds(record.timestamp)
+            raw = simpledialog.askstring(
+                "Редактирование времени, с",
+                (
+                    f"{title}\nТекущее значение: {'' if current_seconds is None else f'{current_seconds:.3f}'}\n"
+                    "Введите новое значение секунд от начала записи."
+                ),
+                parent=self,
+            )
+            if raw is None:
+                return
+            try:
+                new_seconds = self._parse_elapsed_seconds_input(raw)
+                new_timestamp = self._timestamp_from_elapsed_seconds(new_seconds, row_index=index)
+                self._validate_timestamp_edit_order(records, index, new_timestamp)
+            except ValueError as exc:
+                messagebox.showerror("Некорректный ввод", str(exc), parent=self)
+                return
+            updated = dataclasses.replace(
+                record,
+                timestamp=new_timestamp.isoformat(timespec="milliseconds"),
+            )
+            records[index] = updated
+            self._reload_records_after_table_edit(
+                records,
+                status=f"Значение обновлено: {title} = {new_seconds:.3f}",
                 action_reason=f"Ручное редактирование: {title}",
             )
             return
@@ -1754,6 +1860,145 @@ class LabForgeApp(tk.Tk):
             status=f"Значение обновлено: {title} = {new_value:.3f}" if attr_name == "mass" else f"Значение обновлено: {title} = {new_value:.1f}",
             action_reason=f"Ручное редактирование: {title}",
         )
+
+    def _strip_table_time_suffix(self, raw_value: str) -> str:
+        value = raw_value.strip()
+        for suffix in (" местн.",):
+            if value.endswith(suffix):
+                return value[: -len(suffix)].rstrip()
+        if " UTC" in value:
+            return value.split(" UTC", 1)[0].rstrip()
+        return value
+
+    def _parse_elapsed_seconds_input(self, raw_value: str) -> float:
+        text = raw_value.strip().replace(",", ".")
+        if not text:
+            raise ValueError("Время в секундах не может быть пустым.")
+        try:
+            value = float(text)
+        except ValueError as exc:
+            raise ValueError("Введите числовое значение секунд.") from exc
+        if not math.isfinite(value):
+            raise ValueError("Введите конечное числовое значение секунд.")
+        if value < 0:
+            raise ValueError("Время в секундах не может быть отрицательным.")
+        if value > 10 * 365 * 24 * 3600:
+            raise ValueError("Слишком большое значение секунд. Проверьте ввод.")
+        return value
+
+    def _timestamp_from_elapsed_seconds(self, elapsed_seconds: float, *, row_index: int) -> datetime:
+        if row_index == 0 and elapsed_seconds > 0:
+            raise ValueError("Для первой строки время в секундах должно быть 0. Это опорная точка.")
+        base = coerce_timestamp(self.measurement_records[0].timestamp) if self.measurement_records else None
+        if base is None:
+            base = coerce_timestamp(self._session_started_at) if self._session_started_at else None
+        if base is None:
+            raise ValueError("Не удалось определить начальную точку времени.")
+        return base + timedelta(seconds=elapsed_seconds)
+
+    def _parse_table_timestamp_input(
+        self,
+        raw_value: str,
+        *,
+        row_index: int,
+        current_raw_timestamp: str,
+    ) -> datetime:
+        text = self._strip_table_time_suffix(raw_value)
+        if not text:
+            raise ValueError("Время не может быть пустым.")
+        parsed = coerce_timestamp(text)
+        if parsed is not None:
+            return parsed
+
+        is_relative = getattr(self.config_data.app, "time_format", "absolute") == "relative"
+        if is_relative:
+            seconds = self._parse_clock_to_seconds(text)
+            return self._timestamp_from_elapsed_seconds(seconds, row_index=row_index)
+
+        fmt_selection = (
+            self.table_time_format_combo.get()
+            if hasattr(self, "table_time_format_combo")
+            else "ЧЧ:ММ:СС.мс"
+        )
+        current_dt = coerce_timestamp(current_raw_timestamp)
+        if current_dt is None:
+            current_dt = coerce_timestamp(self.measurement_records[0].timestamp) if self.measurement_records else None
+        if current_dt is None:
+            current_dt = datetime.now().replace(microsecond=0)
+
+        date_time_formats = {
+            "Дата+время": ("%Y-%m-%d %H:%M:%S",),
+            "Дата+время.мс": ("%Y-%m-%d %H:%M:%S.%f",),
+        }
+        time_only_formats = {
+            "ЧЧ:ММ:СС": ("%H:%M:%S", "%H:%M"),
+            "ЧЧ:ММ:СС.мс": ("%H:%M:%S.%f", "%H:%M:%S", "%H:%M"),
+        }
+        for fmt in date_time_formats.get(fmt_selection, ()):
+            try:
+                return datetime.strptime(text, fmt)
+            except ValueError:
+                pass
+        for fmt in time_only_formats.get(fmt_selection, ("%H:%M:%S.%f", "%H:%M:%S", "%H:%M")):
+            try:
+                parsed_clock = datetime.strptime(text, fmt)
+                return current_dt.replace(
+                    hour=parsed_clock.hour,
+                    minute=parsed_clock.minute,
+                    second=parsed_clock.second,
+                    microsecond=parsed_clock.microsecond,
+                )
+            except ValueError:
+                pass
+        raise ValueError(
+            "Не удалось разобрать время в выбранном формате таблицы. "
+            "Используйте текущий формат отображения или ISO."
+        )
+
+    def _parse_clock_to_seconds(self, text: str) -> float:
+        # Поддержка форматов HH:MM:SS(.ms), MM:SS(.ms) и plain seconds.
+        cleaned = text.strip().replace(",", ".")
+        if ":" not in cleaned:
+            return self._parse_elapsed_seconds_input(cleaned)
+        parts = cleaned.split(":")
+        if len(parts) == 2:
+            hours = 0
+            minutes_s, seconds_s = parts
+        elif len(parts) == 3:
+            hours_s, minutes_s, seconds_s = parts
+            try:
+                hours = int(hours_s)
+            except ValueError as exc:
+                raise ValueError("Неверный формат времени. Ожидается ЧЧ:ММ:СС.") from exc
+        else:
+            raise ValueError("Неверный формат времени. Ожидается ЧЧ:ММ:СС.")
+        try:
+            minutes = int(minutes_s)
+            seconds = float(seconds_s)
+        except ValueError as exc:
+            raise ValueError("Неверный формат времени. Ожидается ЧЧ:ММ:СС.") from exc
+        if hours < 0 or minutes < 0 or seconds < 0:
+            raise ValueError("Время не может быть отрицательным.")
+        if minutes >= 60:
+            raise ValueError("Минуты должны быть меньше 60.")
+        if seconds >= 60:
+            raise ValueError("Секунды должны быть меньше 60.")
+        return hours * 3600.0 + minutes * 60.0 + seconds
+
+    def _validate_timestamp_edit_order(
+        self,
+        records: list[MeasurementRecord],
+        row_index: int,
+        new_timestamp: datetime,
+    ) -> None:
+        if row_index > 0:
+            prev_dt = coerce_timestamp(records[row_index - 1].timestamp)
+            if prev_dt is not None and new_timestamp < prev_dt:
+                raise ValueError("Нарушен порядок времени: новое значение раньше предыдущей строки.")
+        if row_index < len(records) - 1:
+            next_dt = coerce_timestamp(records[row_index + 1].timestamp)
+            if next_dt is not None and new_timestamp > next_dt:
+                raise ValueError("Нарушен порядок времени: новое значение позже следующей строки.")
 
     def delete_selected_table_row(self) -> None:
         index = self._selected_table_record_index()
@@ -2721,6 +2966,7 @@ class LabForgeApp(tk.Tk):
             self._baseline_mass_timestamp = None
             self._baseline_mass_samples.clear()
             self._mass_correction_segments.clear()
+            self._snapshot_buffer.clear()
             self.plotter.clear()
             self.data_filter.reset()  # Сбрасываем фильтр при старте новой сессии
         self.controller.start()
@@ -2779,6 +3025,7 @@ class LabForgeApp(tk.Tk):
             self._acquisition_paused = False
             self._update_action_buttons()
         self.controller.drain_snapshots()
+        self._snapshot_buffer.clear()
         self.plotter.clear()
         self._session_started_at = None
         self._baseline_mass = None
@@ -4001,29 +4248,57 @@ class LabForgeApp(tk.Tk):
         button.configure(text="❐" if zoomed else "▢")
 
     def _poll_runtime_queues(self) -> None:
-        # Адаптивная обработка очереди снапшотов:
-        # маленькие пачки — бережно к UI, большие — быстрее догоняем буфер.
-        snapshots = list(self.controller.drain_snapshots())
-        backlog = len(snapshots)
-        if backlog > 900:
-            max_per_tick = 400
-        elif backlog > 300:
-            max_per_tick = 240
-        else:
-            max_per_tick = 120
-        for snapshot in snapshots[:max_per_tick]:
-            self._apply_snapshot(snapshot)
-
-        while True:
-            try:
-                message = self.log_handler.messages.get_nowait()
-            except queue.Empty:
-                break
+        next_delay_ms = 140 if self._is_32bit_process else 120
+        try:
+            # Адаптивная обработка очереди снапшотов:
+            # маленькие пачки — бережно к UI, большие — быстрее догоняем буфер.
+            incoming = list(self.controller.drain_snapshots())
+            if incoming:
+                self._snapshot_buffer.extend(incoming)
+            backlog = len(self._snapshot_buffer)
+            if self._is_32bit_process:
+                if backlog > 1200:
+                    max_per_tick = 140
+                elif backlog > 400:
+                    max_per_tick = 90
+                else:
+                    max_per_tick = 56
             else:
-                self._append_log_line(message)
+                if backlog > 900:
+                    max_per_tick = 400
+                elif backlog > 300:
+                    max_per_tick = 240
+                else:
+                    max_per_tick = 120
 
-        self._update_sensor_alarm_state()
-        self.after(120, self._poll_runtime_queues)
+            batch = self._snapshot_buffer[:max_per_tick]
+            if batch:
+                del self._snapshot_buffer[:max_per_tick]
+            for snapshot in batch:
+                try:
+                    self._apply_snapshot(snapshot)
+                except Exception:
+                    # Один проблемный сэмпл не должен останавливать весь UI-цикл.
+                    self.logger.exception("Ошибка применения snapshot в UI-цикле.")
+
+            processed_logs = 0
+            while True:
+                if processed_logs >= self._max_log_lines_per_tick:
+                    break
+                try:
+                    message = self.log_handler.messages.get_nowait()
+                except queue.Empty:
+                    break
+                else:
+                    self._append_log_line(message)
+                    processed_logs += 1
+
+            self._update_sensor_alarm_state()
+            if self._snapshot_buffer:
+                # Быстрее разгребаем накопившийся буфер, не теряя отзывчивость.
+                next_delay_ms = 35 if self._is_32bit_process else 20
+        finally:
+            self.after(next_delay_ms, self._poll_runtime_queues)
 
     def _apply_snapshot(self, snapshot: AcquisitionSnapshot) -> None:
         prev_scale_connected = self.last_scale_connected
@@ -4274,7 +4549,7 @@ class LabForgeApp(tk.Tk):
                 text=label,
                 variable=self.summary_section_vars[key],
                 style="Card.TCheckbutton",
-                command=self._refresh_summary_tab,
+                command=self._request_summary_refresh,
             ).pack(anchor="w")
         self.summary_options_panel.grid_remove()
 
@@ -4296,7 +4571,7 @@ class LabForgeApp(tk.Tk):
             buttons,
             text="Обновить данные",
             style="Soft.TButton",
-            command=self._refresh_summary_tab,
+            command=self._request_summary_refresh,
         )
         self.summary_refresh_button.grid(row=0, column=0, sticky="ew", padx=(0, self._pad_x(6)))
         self.summary_save_button = ttk.Button(
@@ -4306,7 +4581,7 @@ class LabForgeApp(tk.Tk):
             command=self._save_current_summary_tab_to_txt,
         )
         self.summary_save_button.grid(row=0, column=1, sticky="ew", padx=(self._pad_x(6), 0))
-        self._refresh_summary_tab()
+        self._request_summary_refresh(force=True)
 
     def _on_center_tab_changed(self, _event=None) -> None:
         if not hasattr(self, "center_content_tabs") or not hasattr(self, "summary_tab"):
@@ -4316,7 +4591,7 @@ class LabForgeApp(tk.Tk):
         except Exception:
             return
         if str(selected) == str(self.summary_tab):
-            self._refresh_summary_tab()
+            self._request_summary_refresh(force=True)
 
     def _toggle_summary_options_panel(self) -> None:
         if not hasattr(self, "summary_options_panel"):
@@ -4539,6 +4814,7 @@ class LabForgeApp(tk.Tk):
         self.theme_manager.set_theme(self.config_data.app.theme)
         self.ui_scale = self._compute_ui_scale()
         self._apply_tk_scaling()
+        self._apply_main_window_minsize()
         self._apply_theme()
         self.diag_status_var.set("Настройки автоматически сохранены.")
         self._log_settings_changes(before, dataclasses.asdict(self.config_data))
@@ -4586,7 +4862,7 @@ class LabForgeApp(tk.Tk):
         ):
             palette = self.theme_manager.palette
             if autosave_enabled:
-                self.settings_mode_var.set("💾 Автосохранение включено")
+                self.settings_mode_var.set("Автосохранение включено")
                 self.settings_mode_hint_var.set(
                     "Корректные изменения применяются и записываются в config.yaml сразу после редактирования."
                 )
@@ -4594,7 +4870,7 @@ class LabForgeApp(tk.Tk):
                 badge_fg = "#081016" if palette.name == "dark" else "#FFFFFF"
                 badge_border = _blend_color(palette.accent, palette.border, 0.6)
             else:
-                self.settings_mode_var.set("✍ Ручное сохранение")
+                self.settings_mode_var.set("Ручное сохранение")
                 self.settings_mode_hint_var.set(
                     "Изменения записываются только после нажатия кнопки «Сохранить»."
                 )
@@ -4904,6 +5180,7 @@ class LabForgeApp(tk.Tk):
         self.theme_manager.set_theme(self.config_data.app.theme)
         self.ui_scale = self._compute_ui_scale()
         self._apply_tk_scaling()
+        self._apply_main_window_minsize()
         self._apply_theme()
         self._set_status("Настройки сохранены.")
         self.diag_status_var.set("Настройки сохранены.")
@@ -5401,18 +5678,7 @@ class LabForgeApp(tk.Tk):
         ttk.Button(buttons, text="Закрыть", style="Soft.TButton", command=window.destroy).grid(row=0, column=1, sticky="ew", padx=(self._pad_x(6), 0))
 
     def activate_calc_dtg(self) -> None:
-        self.plotter.set_view_mode(LivePlotter.VIEW_DTG)
-        if not self.plotter.smooth_enabled:
-            self.plotter.toggle_smoothing()
-        if not self.plotter.dtg_abs_enabled:
-            self.plotter.toggle_dtg_abs()
-        self._update_plot_render_buttons()
-        self._update_plot_mode_buttons()
-        self._refresh_plot_legend()
-        self._update_calc_buttons()
-        self._set_status(
-            "Режим DTG: скорость изменения массы во времени.", emit_log=False
-        )
+        self._activate_dtg_mode_async(LivePlotter.VIEW_DTG)
 
     def toggle_calc_normalization(self) -> None:
         active = self.plotter.toggle_normalization()
@@ -5560,11 +5826,7 @@ class LabForgeApp(tk.Tk):
         )
 
     def set_plot_mode_dtg_vs_temp(self) -> None:
-        self.plotter.set_view_mode(LivePlotter.VIEW_DTG_VS_TEMP)
-        self._update_plot_mode_buttons()
-        self._refresh_plot_legend()
-        self._update_calc_buttons()
-        self._set_status("Режим DTG vs T активирован.", emit_log=False)
+        self._activate_dtg_mode_async(LivePlotter.VIEW_DTG_VS_TEMP)
 
     def set_plot_mode_dtdt(self) -> None:
         self.plotter.set_view_mode(LivePlotter.VIEW_DTDT)
@@ -5574,10 +5836,174 @@ class LabForgeApp(tk.Tk):
         self._set_status("Режим dT/dt активирован.", emit_log=False)
 
     def show_calc_summary(self) -> None:
-        self._refresh_summary_tab()
+        self._request_summary_refresh(force=True)
         if hasattr(self, "center_content_tabs"):
             self.center_content_tabs.select(self.summary_tab)
         self._set_status("Открыта вкладка отчёта измерений.", emit_log=False)
+
+    def _activate_dtg_mode_async(self, target_view: str) -> None:
+        should_show_dialog = bool(getattr(self.config_data.app, "dtg_show_loading_dialog", True))
+        if len(self.measurement_records) < (2500 if self._is_32bit_process else 5000):
+            should_show_dialog = False
+
+        if not should_show_dialog:
+            self._finalize_dtg_mode_switch(target_view)
+            return
+
+        self.plotter.request_dtg_prepare(force=True)
+        self._open_dtg_loading_dialog(target_view)
+
+    def _finalize_dtg_mode_switch(self, target_view: str) -> None:
+        self.plotter.set_view_mode(target_view)
+        if not self.plotter.smooth_enabled:
+            self.plotter.toggle_smoothing()
+        if not self.plotter.dtg_abs_enabled:
+            self.plotter.toggle_dtg_abs()
+        self._update_plot_render_buttons()
+        self._update_plot_mode_buttons()
+        self._refresh_plot_legend()
+        self._update_calc_buttons()
+        if target_view == LivePlotter.VIEW_DTG:
+            self._set_status("Режим DTG: скорость изменения массы во времени.", emit_log=False)
+        else:
+            self._set_status("Режим DTG vs T активирован.", emit_log=False)
+
+    def _open_dtg_loading_dialog(self, target_view: str) -> None:
+        self._close_dtg_loading_dialog()
+        self._dtg_loading_cancelled = False
+        window = tk.Toplevel(self)
+        window.title("Подготовка DTG")
+        window.transient(self)
+        window.grab_set()
+        window.geometry(f"{int(430 * self.ui_scale)}x{int(190 * self.ui_scale)}")
+        window.resizable(False, False)
+        self._dtg_loading_window = window
+
+        outer = ttk.Frame(window, style="Card.TFrame", padding=self._pad(14, 14))
+        outer.pack(fill="both", expand=True)
+        ttk.Label(
+            outer,
+            text="Подготовка данных DTG...",
+            style="CardTitle.TLabel",
+        ).pack(anchor="w")
+        ttk.Label(
+            outer,
+            text="Старый график остаётся активным. Можно отменить переход.",
+            style="CardText.TLabel",
+            justify="left",
+            wraplength=int(390 * self.ui_scale),
+        ).pack(anchor="w", pady=(self._pad_y(6), self._pad_y(8)))
+
+        progress = ttk.Progressbar(outer, mode="indeterminate")
+        progress.pack(fill="x", pady=(0, self._pad_y(8)))
+        progress.start(11 if self._is_32bit_process else 8)
+        window._dtg_progress = progress  # type: ignore[attr-defined]
+
+        hide_next_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            outer,
+            text="Больше не показывать это окно",
+            variable=hide_next_var,
+            style="Card.TCheckbutton",
+        ).pack(anchor="w")
+
+        buttons = ttk.Frame(outer, style="Card.TFrame")
+        buttons.pack(fill="x", pady=(self._pad_y(10), 0))
+        buttons.grid_columnconfigure(0, weight=1)
+        buttons.grid_columnconfigure(1, weight=1)
+
+        def on_cancel() -> None:
+            self._dtg_loading_cancelled = True
+            self.plotter.cancel_pending_dtg_compute()
+            if hide_next_var.get():
+                self.config_data.app.dtg_show_loading_dialog = False
+                save_config(self.config_data, self.config_path)
+            self._close_dtg_loading_dialog()
+            self._set_status("Переход в DTG отменён.", emit_log=False)
+
+        def on_background() -> None:
+            if hide_next_var.get():
+                self.config_data.app.dtg_show_loading_dialog = False
+                save_config(self.config_data, self.config_path)
+            self._close_dtg_loading_dialog()
+            self._set_status("Подготовка DTG продолжается в фоне.", emit_log=False)
+
+        ttk.Button(buttons, text="Отменить", style="Soft.TButton", command=on_cancel).grid(
+            row=0, column=0, sticky="ew", padx=(0, self._pad_x(6))
+        )
+        ttk.Button(buttons, text="Свернуть окно", style="Soft.TButton", command=on_background).grid(
+            row=0, column=1, sticky="ew", padx=(self._pad_x(6), 0)
+        )
+
+        def poll_ready() -> None:
+            if self._dtg_loading_cancelled:
+                return
+            state = self.plotter.dtg_compute_state()
+            if state.get("ready"):
+                if hide_next_var.get():
+                    self.config_data.app.dtg_show_loading_dialog = False
+                    save_config(self.config_data, self.config_path)
+                self._close_dtg_loading_dialog()
+                self._finalize_dtg_mode_switch(target_view)
+                return
+            if not state.get("active"):
+                self.plotter.request_dtg_prepare(force=True)
+            self._dtg_loading_after_id = self.after(120, poll_ready)
+
+        self._dtg_loading_after_id = self.after(120, poll_ready)
+        self._set_status("Подготовка DTG...", emit_log=False)
+
+    def _close_dtg_loading_dialog(self) -> None:
+        if self._dtg_loading_after_id is not None:
+            try:
+                self.after_cancel(self._dtg_loading_after_id)
+            except Exception:
+                pass
+            self._dtg_loading_after_id = None
+        window = self._dtg_loading_window
+        self._dtg_loading_window = None
+        if window is not None:
+            try:
+                progress = getattr(window, "_dtg_progress", None)
+                if progress is not None:
+                    progress.stop()
+            except Exception:
+                pass
+            try:
+                window.grab_release()
+            except Exception:
+                pass
+            try:
+                window.destroy()
+            except Exception:
+                pass
+
+    def _request_summary_refresh(self, *, force: bool = False) -> None:
+        if not hasattr(self, "summary_analysis_tab"):
+            return
+        if force:
+            if self._summary_refresh_after_id is not None:
+                try:
+                    self.after_cancel(self._summary_refresh_after_id)
+                except Exception:
+                    pass
+                self._summary_refresh_after_id = None
+            self._summary_refresh_pending = False
+            self._refresh_summary_tab()
+            return
+        if self._summary_refresh_pending:
+            return
+        self._summary_refresh_pending = True
+
+        def _run_refresh() -> None:
+            self._summary_refresh_after_id = None
+            self._summary_refresh_pending = False
+            self._refresh_summary_tab()
+
+        self._summary_refresh_after_id = self.after(
+            self._summary_refresh_interval_ms,
+            _run_refresh,
+        )
 
     def _build_summary_text(
         self,
@@ -5934,7 +6360,7 @@ class LabForgeApp(tk.Tk):
             parent["canvas"].configure(scrollregion=parent["canvas"].bbox("all"))
 
     def _save_current_summary_tab_to_txt(self) -> None:
-        self._refresh_summary_tab()
+        self._request_summary_refresh(force=True)
         self._save_calc_summary_to_txt(self._summary_export_text, parent=self)
 
     def _save_calc_summary_to_txt(self, message: str, *, parent) -> None:
@@ -6236,7 +6662,7 @@ class LabForgeApp(tk.Tk):
 
     def toggle_plot_zoom(self) -> None:
         active = self.plotter.toggle_zoom()
-        self.plot_zoom_button.configure(text="🔍*" if active else "🔍")
+        self.plot_zoom_button.configure(text="Приблизить*" if active else "Приблизить")
         self.plot_pan_button.configure(text="↔ Сдвиг")
         self._set_plot_button_selected(self.plot_zoom_button, active)
         self._set_plot_button_selected(self.plot_pan_button, False)
@@ -6244,34 +6670,34 @@ class LabForgeApp(tk.Tk):
     def toggle_plot_pan(self) -> None:
         active = self.plotter.toggle_pan()
         self.plot_pan_button.configure(text="↔ Сдвиг*" if active else "↔ Сдвиг")
-        self.plot_zoom_button.configure(text="🔍")
+        self.plot_zoom_button.configure(text="Приблизить")
         self._set_plot_button_selected(self.plot_pan_button, active)
         self._set_plot_button_selected(self.plot_zoom_button, False)
 
     def zoom_in_plot(self) -> None:
         self.plotter.zoom_in()
-        self.plot_zoom_button.configure(text="🔍")
+        self.plot_zoom_button.configure(text="Приблизить")
         self.plot_pan_button.configure(text="↔ Сдвиг")
         self._set_plot_button_selected(self.plot_zoom_button, False)
         self._set_plot_button_selected(self.plot_pan_button, False)
 
     def zoom_out_plot(self) -> None:
         self.plotter.zoom_out()
-        self.plot_zoom_button.configure(text="🔍")
+        self.plot_zoom_button.configure(text="Приблизить")
         self.plot_pan_button.configure(text="↔ Сдвиг")
         self._set_plot_button_selected(self.plot_zoom_button, False)
         self._set_plot_button_selected(self.plot_pan_button, False)
 
     def reset_plot_view(self) -> None:
         self.plotter.reset_view()
-        self.plot_zoom_button.configure(text="🔍")
+        self.plot_zoom_button.configure(text="Приблизить")
         self.plot_pan_button.configure(text="↔ Сдвиг")
         self._set_plot_button_selected(self.plot_zoom_button, False)
         self._set_plot_button_selected(self.plot_pan_button, False)
 
     def autoscale_plot(self) -> None:
         self.plotter.autoscale()
-        self.plot_zoom_button.configure(text="🔍")
+        self.plot_zoom_button.configure(text="Приблизить")
         self.plot_pan_button.configure(text="↔ Сдвиг")
         self._set_plot_button_selected(self.plot_zoom_button, False)
         self._set_plot_button_selected(self.plot_pan_button, False)
@@ -6293,7 +6719,7 @@ class LabForgeApp(tk.Tk):
         self.plotter.resume_live_view()
         self.plot_pause_button.configure(style="WindowIcon.TButton")
         self.plot_live_button.state(["disabled"])
-        self.plot_zoom_button.configure(text="🔍")
+        self.plot_zoom_button.configure(text="Приблизить")
         self.plot_pan_button.configure(text="↔ Сдвиг")
         self._set_plot_button_selected(self.plot_zoom_button, False)
         self._set_plot_button_selected(self.plot_pan_button, False)
@@ -7151,6 +7577,7 @@ class LabForgeApp(tk.Tk):
         self.config_data.app.font_scale = rounded
         self.ui_scale = self._compute_ui_scale()
         self._apply_tk_scaling()
+        self._apply_main_window_minsize()
         self._apply_theme()
         if (
             hasattr(self, "font_scale_value_label")
@@ -7219,6 +7646,7 @@ class LabForgeApp(tk.Tk):
         try:
             if bool(self.attributes("-fullscreen")):
                 self.attributes("-fullscreen", False)
+                self.after_idle(self._fit_window_to_work_area)
         except Exception:
             pass
 
@@ -7237,6 +7665,8 @@ class LabForgeApp(tk.Tk):
 
     def _on_close(self) -> None:
         try:
+            self._dtg_loading_cancelled = True
+            self._close_dtg_loading_dialog()
             self._autosave_stop_event.set()
             if self.controller.running:
                 self.controller.stop()

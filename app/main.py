@@ -7,6 +7,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import argparse
+import struct
 import sys
 
 from app.config import load_config, resolve_path
@@ -76,10 +77,36 @@ def main() -> int:
         crash_logger.close()
         return 1
 
-    logger = setup_logging(resolve_path(config.app.log_path), enable_file_logging=config.app.enable_file_logging)
+    is_32bit_process = struct.calcsize("P") == 4
+    file_logging_forced_off = False
+    raw_logging_forced_off = False
+    if is_32bit_process and config.app.enable_file_logging:
+        # На x86 файловый лог заметно увеличивает I/O и нагрузку на слабых ПК.
+        # Оставляем по умолчанию выключенным; включить можно вручную из UI.
+        config.app.enable_file_logging = False
+        file_logging_forced_off = True
+    if is_32bit_process and config.app.log_device_raw_data:
+        # Сырые логи устройств дают очень большой поток сообщений и просадки UI на x86.
+        config.app.log_device_raw_data = False
+        raw_logging_forced_off = True
+
+    logger = setup_logging(
+        resolve_path(config.app.log_path),
+        enable_file_logging=config.app.enable_file_logging,
+    )
     logger.info("DataFusion RT starting.")
     logger.info("Config path: %s", config_path)
     logger.info("Crash log path: %s", crash_logger.path)
+    if file_logging_forced_off:
+        logger.warning(
+            "x86-режим: файловое логирование отключено для снижения нагрузки. "
+            "При необходимости включите его вручную в настройках."
+        )
+    if raw_logging_forced_off:
+        logger.warning(
+            "x86-режим: логирование сырых данных устройств отключено для снижения нагрузки. "
+            "При необходимости включите его вручную в панели журнала."
+        )
     _log_port_diagnostics(logger, config)
 
     from app.crash_logging import bind_tk_crash_logging

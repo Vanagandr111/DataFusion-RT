@@ -127,6 +127,7 @@ def load_config(config_path: str | Path | None = None) -> AppConfig:
             dtg_show_zones=bool(app_raw.get("dtg_show_zones", True)),
             dtg_show_significant_peaks=bool(app_raw.get("dtg_show_significant_peaks", True)),
             dtg_show_main_events=bool(app_raw.get("dtg_show_main_events", True)),
+            dtg_show_loading_dialog=bool(app_raw.get("dtg_show_loading_dialog", True)),
         ),
     )
 
@@ -226,6 +227,7 @@ def config_to_dict(config: AppConfig) -> dict[str, dict[str, object]]:
             "dtg_show_zones": config.app.dtg_show_zones,
             "dtg_show_significant_peaks": config.app.dtg_show_significant_peaks,
             "dtg_show_main_events": config.app.dtg_show_main_events,
+            "dtg_show_loading_dialog": config.app.dtg_show_loading_dialog,
         },
     }
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import math
+import struct
 import threading
 import textwrap
 import time
@@ -133,12 +134,14 @@ class LivePlotter:
         self._heating_profile_result = HeatingProfileResult([], [], "temperature", ())
         self._display_max_points = max_points
         self._noise_reduction = NoiseReductionConfig()
+        self._is_32bit_process = struct.calcsize("P") == 4
 
         # Буферизация для плавной отрисовки
         self._render_buffer_enabled = True
-        self._render_buffer_delay_ms = 150
+        self._render_buffer_delay_ms = 320 if self._is_32bit_process else 150
         self._render_pending = False
         self._last_render_time = 0.0
+        self._draw_target_points = 1800 if self._is_32bit_process else 5000
         self._dtg_cache_key: tuple[object, ...] | None = None
         self._dtg_cache_result: dict[str, object] | None = None
         self._dtg_compute_generation = 0
@@ -231,7 +234,7 @@ class LivePlotter:
         if max_points <= 0 or max_points == self._display_max_points:
             return
         self._display_max_points = max_points
-        self._render_current_view()
+        self._request_view_render()
 
     def set_plot_range_mode(self, range_mode: str) -> None:
         if range_mode not in {self.RANGE_SEGMENT, self.RANGE_FULL}:
@@ -241,11 +244,11 @@ class LivePlotter:
         self._plot_range_mode = range_mode
         self._viewport_locked = False
         self._saved_xlim = None
-        self._render_current_view()
+        self._request_view_render()
 
     def toggle_time_axis_mode(self) -> bool:
         self._relative_time_axis = not self._relative_time_axis
-        self._render_current_view()
+        self._request_view_render()
         return self._relative_time_axis
 
     def set_view_mode(self, view_mode: str) -> None:
@@ -260,7 +263,7 @@ class LivePlotter:
                 self._series_visibility["dtg_cumulative"] = True
             self._schedule_dtg_compute(force=True)
         self._reset_toolbar_modes()
-        self._render_current_view()
+        self._request_view_render()
 
     def set_render_mode(self, render_mode: str) -> None:
         if render_mode == self.RENDER_POINTS:
@@ -271,29 +274,29 @@ class LivePlotter:
         else:
             self._points_enabled = False
             self._render_mode = self.RENDER_LINE
-        self._render_current_view()
+        self._request_view_render()
 
     def toggle_points(self) -> bool:
         self._points_enabled = not self._points_enabled
         self._render_mode = self.RENDER_POINTS if self._points_enabled else self.RENDER_LINE
-        self._render_current_view()
+        self._request_view_render()
         return self._points_enabled
 
     def toggle_smoothing(self) -> bool:
         self._smooth_enabled = not self._smooth_enabled
         self._invalidate_dtg_cache()
-        self._render_current_view()
+        self._request_view_render()
         return self._smooth_enabled
 
     def toggle_dtg_abs(self) -> bool:
         self._dtg_abs_enabled = not self._dtg_abs_enabled
-        self._render_current_view()
+        self._request_view_render()
         return self._dtg_abs_enabled
 
     def toggle_normalization(self) -> bool:
         self._normalization_enabled = not self._normalization_enabled
         self._invalidate_dtg_cache()
-        self._render_current_view()
+        self._request_view_render()
         return self._normalization_enabled
 
     def toggle_markers(self) -> bool:
@@ -304,12 +307,12 @@ class LivePlotter:
         else:
             self._active_marker_label = None
             self._marker_indices.clear()
-        self._render_current_view()
+        self._request_view_render()
         return self._markers_enabled
 
     def toggle_stage_analysis(self) -> bool:
         self._stage_analysis_enabled = not self._stage_analysis_enabled
-        self._render_current_view()
+        self._request_view_render()
         return self._stage_analysis_enabled
 
     def toggle_cursor_probe(self) -> bool:
@@ -322,19 +325,19 @@ class LivePlotter:
 
     def clear_cursor_anchors(self) -> None:
         self._cursor_anchor_points.clear()
-        self._render_current_view()
+        self._request_view_render()
 
     def toggle_heating_profile(self) -> bool:
         self._heating_profile_enabled = not self._heating_profile_enabled
         if self._heating_profile_enabled:
             self._series_visibility["heating_profile"] = True
             self._heating_profile_dirty = True
-        self._render_current_view()
+        self._request_view_render()
         return self._heating_profile_enabled
 
     def apply_series_styles(self, overrides: dict[str, dict[str, object]]) -> None:
         self._series_style_overrides = {key: self._sanitize_series_style(value) for key, value in overrides.items()}
-        self._render_current_view()
+        self._request_view_render()
 
     def configure_scale_mode(
         self,
@@ -353,7 +356,7 @@ class LivePlotter:
             self._y_headroom = max(0.0, float(y_headroom))
         self._viewport_locked = False
         self._sticky_y_limits.clear()
-        self._render_current_view()
+        self._request_view_render()
 
     @property
     def display_paused(self) -> bool:
@@ -374,7 +377,7 @@ class LivePlotter:
         self._saved_xlim = None
         self._saved_ylim_by_role.clear()
         self._sticky_y_limits.clear()
-        self._render_current_view()
+        self._request_view_render()
 
     def get_series_styles(self) -> dict[str, dict[str, object]]:
         result: dict[str, dict[str, object]] = {}
@@ -432,7 +435,7 @@ class LivePlotter:
         self._noise_reduction = config
         self._heating_profile_dirty = True
         self._invalidate_dtg_cache()
-        self._render_current_view()
+        self._request_view_render()
 
     def configure_dtg_options(
         self,
@@ -455,7 +458,7 @@ class LivePlotter:
         if show_main_events is not None:
             self._dtg_show_main_events = bool(show_main_events)
         self._invalidate_dtg_cache()
-        self._render_current_view()
+        self._request_view_render()
 
     def noise_reduction_config(self) -> NoiseReductionConfig:
         return self._noise_reduction
@@ -494,14 +497,14 @@ class LivePlotter:
         self._point_pick_callback = None
         self._time_span_pick_start = None
         self._time_span_hover = None
-        self._render_current_view()
+        self._request_view_render()
 
     def cancel_interactive_pick(self) -> None:
         self._point_pick_callback = None
         self._time_span_pick_callback = None
         self._time_span_pick_start = None
         self._time_span_hover = None
-        self._render_current_view()
+        self._request_view_render()
 
     def sync_marker_a_to_timestamp(self, raw_timestamp: str | None) -> None:
         self._sync_marker_to_timestamp("A", raw_timestamp)
@@ -524,7 +527,7 @@ class LivePlotter:
             return
         self._marker_indices[label] = min(candidates, key=lambda item: item[1])[0]
         if self._markers_enabled:
-            self._render_current_view()
+            self._request_view_render()
 
     def update(self, record: MeasurementRecord, *, render: bool = True) -> None:
         timestamp = self._coerce_datetime(record.timestamp)
@@ -559,9 +562,11 @@ class LivePlotter:
             self._schedule_dtg_compute()
         if not render:
             return
+        self._request_view_render()
+
+    def _request_view_render(self) -> None:
         if self._display_paused:
             return
-
         # Буферизованная отрисовка для плавности
         if self._render_buffer_enabled:
             current_time = time.time()
@@ -576,8 +581,8 @@ class LivePlotter:
             else:
                 # Достаточно времени прошло, рисуем сразу
                 self._execute_buffered_render()
-        else:
-            self._render_current_view()
+            return
+        self._render_current_view()
 
     def _execute_buffered_render(self) -> None:
         """Выполняет отложенную отрисовку графика."""
@@ -614,7 +619,7 @@ class LivePlotter:
     def set_series_visible(self, series_key: str, visible: bool) -> None:
         if series_key in self._series_visibility:
             self._series_visibility[series_key] = visible
-            self._render_current_view()
+            self._request_view_render()
 
     def is_series_visible(self, series_key: str) -> bool:
         return bool(self._series_visibility.get(series_key, True))
@@ -781,10 +786,10 @@ class LivePlotter:
                     return
                 if generation != self._dtg_compute_generation:
                     if self._view_mode in {self.VIEW_DTG, self.VIEW_DTG_VS_TEMP}:
-                        self._render_current_view()
+                        self._request_view_render()
                     return
                 if self._view_mode in {self.VIEW_DTG, self.VIEW_DTG_VS_TEMP}:
-                    self._render_current_view()
+                    self._request_view_render()
 
             try:
                 self.canvas.get_tk_widget().after(0, finish)
@@ -797,20 +802,30 @@ class LivePlotter:
             daemon=True,
         ).start()
 
+    def request_dtg_prepare(self, *, force: bool = False) -> None:
+        self._schedule_dtg_compute(force=force)
+
+    def dtg_compute_state(self) -> dict[str, bool]:
+        cache_key = self._current_dtg_cache_key()
+        ready = (
+            self._dtg_cache_key == cache_key
+            and self._dtg_cache_result is not None
+            and not self._dtg_compute_active
+        )
+        return {
+            "active": bool(self._dtg_compute_active),
+            "ready": bool(ready),
+        }
+
+    def cancel_pending_dtg_compute(self) -> None:
+        # Поток завершится сам, но его результат больше не будет считаться актуальным.
+        self._dtg_compute_generation += 1
+        self._dtg_compute_active = False
+
     def _get_dtg_result(self) -> dict[str, object] | None:
         cache_key = self._current_dtg_cache_key()
         if self._dtg_cache_key == cache_key and self._dtg_cache_result is not None:
             return self._dtg_cache_result
-        # Для UI-режимов DTG считаем синхронно как fallback,
-        # чтобы график не оставался "пустым" при сбое/задержке фонового потока.
-        if self._view_mode in {self.VIEW_DTG, self.VIEW_DTG_VS_TEMP}:
-            try:
-                result = self._compute_dtg_result_sync()
-                self._dtg_cache_key = cache_key
-                self._dtg_cache_result = result
-                return result
-            except Exception:
-                self.logger.exception("DTG sync computation failed.")
         self._schedule_dtg_compute(force=self._dtg_cache_result is None)
         return self._dtg_cache_result
 
@@ -1256,29 +1271,38 @@ class LivePlotter:
         self.ax_main = axis
         self._set_axis_role(axis, "dtg")
         dtg_result = self._get_dtg_result()
+        dtg_timestamps: list[datetime] = []
         trend_values: list[float] = []
         raw_values: list[float] = []
         if dtg_result:
+            dtg_timestamps = list(dtg_result.get("timestamps", []))
             trend_values = list(dtg_result.get("trend_values", []))
             raw_values = list(dtg_result.get("raw_values", []))
-        # Независимо от фильтров UI берём фактический температурный ряд.
-        temp_values = [
-            (float(v) if v is not None else math.nan)
-            for v in list(self.temperatures)
-        ]
+        # Независимо от фильтров UI берём фактические ряды температуры.
+        temp_timestamps = list(self.temperature_timestamps)
+        temp_values = [(float(v) if v is not None else math.nan) for v in list(self.temperatures)]
+        sv_timestamps = list(self.thermocouple_timestamps)
+        sv_values = [(float(v) if v is not None else math.nan) for v in list(self.thermocouple_temperatures)]
         # Если кэш DTG пуст, считаем локально и сразу рисуем.
         if not trend_values:
             mass_values = self.mass_series_values()
             if self.mass_timestamps and mass_values:
+                dtg_timestamps = list(self.mass_timestamps)
                 trend_values = self._cumulative_dtg_values(self.mass_timestamps, mass_values, smooth=True)
                 raw_values = self._dtg_values(self.mass_timestamps, mass_values, smooth=False)
+        if not dtg_timestamps:
+            dtg_timestamps = list(self.mass_timestamps)
 
-        max_len = min(len(trend_values), len(temp_values))
         x: list[float] = []
         y: list[float] = []
+        max_len = min(len(dtg_timestamps), len(trend_values))
         for idx in range(max_len):
-            tv = temp_values[idx]
-            if math.isnan(tv):
+            ts = dtg_timestamps[idx]
+            tv = self._nearest_series_value(ts, temp_timestamps, temp_values)
+            if tv is None or math.isnan(tv):
+                # fallback: если PV нет, пробуем термопару
+                tv = self._nearest_series_value(ts, sv_timestamps, sv_values)
+            if tv is None or math.isnan(tv):
                 continue
             dv = trend_values[idx]
             if math.isnan(dv) and idx < len(raw_values):
@@ -1291,6 +1315,10 @@ class LivePlotter:
         axis.set_xlabel("Температура (°C)", color=self._plot_theme.x_label, fontsize=self._label_size)
         handles = []
         if x and y:
+            # Для корректной непрерывной линии в DTG vs T строим по возрастанию температуры.
+            points = sorted(zip(x, y), key=lambda item: item[0])
+            x = [item[0] for item in points]
+            y = [item[1] for item in points]
             trend_style = self._series_style("dtg_cumulative")
             handle = axis.plot(
                 x, y,
@@ -1302,10 +1330,19 @@ class LivePlotter:
             )[0]
             handles.append(handle)
         else:
+            has_dtg = bool(trend_values or raw_values)
+            has_temp = any(not math.isnan(v) for v in temp_values) or any(not math.isnan(v) for v in sv_values)
+            empty_reason = (
+                "Нет температурных данных (PV/SV)"
+                if has_dtg and not has_temp
+                else "Нет данных DTG"
+                if has_temp and not has_dtg
+                else "Нет данных для DTG vs T"
+            )
             axis.text(
                 0.5,
                 0.5,
-                "Нет данных для DTG vs T",
+                empty_reason,
                 ha="center",
                 va="center",
                 transform=axis.transAxes,
@@ -1615,9 +1652,11 @@ class LivePlotter:
 
     def _downsample_for_draw(self, timestamps: list[datetime], values: list[float]) -> tuple[list[datetime], list[float]]:
         n = min(len(timestamps), len(values))
-        if n <= 6000:
+        target = max(600, int(self._draw_target_points))
+        threshold = int(target * 1.2)
+        if n <= threshold:
             return timestamps, values
-        step = max(1, n // 5000)
+        step = max(1, n // target)
         ts = timestamps[::step]
         ys = values[::step]
         if ts[-1] != timestamps[-1]:
@@ -1967,6 +2006,10 @@ class LivePlotter:
     def _sync_time_limits(self) -> None:
         if not self.axes:
             return
+        # DTG vs T использует числовую ось температуры по X.
+        # Временные xlim здесь недопустимы — иначе график становится пустым.
+        if self._view_mode == self.VIEW_DTG_VS_TEMP:
+            return
         if self._plot_range_mode == self.RANGE_SEGMENT and self.timestamps:
             right = self.timestamps[-1] + timedelta(seconds=self._x_pad_seconds)
             left = right - timedelta(seconds=max(10.0, self._manual_x_seconds))
@@ -2036,6 +2079,9 @@ class LivePlotter:
         axis.set_ylim(ymin, ymax)
 
     def _apply_manual_limits(self) -> None:
+        if self._view_mode == self.VIEW_DTG_VS_TEMP:
+            self._apply_manual_limits_dtg_vs_temp()
+            return
         if not self.timestamps:
             return
         if self._plot_range_mode == self.RANGE_FULL:
@@ -2067,6 +2113,38 @@ class LivePlotter:
             if not finite_values:
                 continue
             ymax = max(finite_values) + self._y_headroom
+            ymin = ymax - self._manual_y_span
+            if ymin >= ymax:
+                ymin = ymax - max(1.0, self._manual_y_span)
+            axis.set_ylim(ymin, ymax)
+
+    def _apply_manual_limits_dtg_vs_temp(self) -> None:
+        """Ручные лимиты для DTG vs T (числовая ось X = температура)."""
+        for axis in self.axes:
+            lines = [line for line in axis.get_lines() if not getattr(line, "_df_ignore_scale", False)]
+            points: list[tuple[float, float]] = []
+            for line in lines:
+                for x_val, y_val in zip(line.get_xdata(), line.get_ydata()):
+                    try:
+                        x_num = float(x_val)
+                        y_num = float(y_val)
+                    except (TypeError, ValueError):
+                        continue
+                    if math.isnan(x_num) or math.isnan(y_num):
+                        continue
+                    points.append((x_num, y_num))
+            if not points:
+                continue
+            x_values = [item[0] for item in points]
+            y_values = [item[1] for item in points]
+            left = min(x_values)
+            right = max(x_values)
+            if left == right:
+                pad = max(1.0, abs(left) * 0.05)
+                left -= pad
+                right += pad
+            axis.set_xlim(left, right)
+            ymax = max(y_values) + self._y_headroom
             ymin = ymax - self._manual_y_span
             if ymin >= ymax:
                 ymin = ymax - max(1.0, self._manual_y_span)
@@ -2329,7 +2407,7 @@ class LivePlotter:
             hover = self._coerce_datetime(mdates.num2date(event.xdata))
             if hover is not None and hover != self._time_span_hover:
                 self._time_span_hover = hover
-                self._render_current_view()
+                self._request_view_render()
             return
         if self._pick_dtg_label(event) is not None:
             try:
@@ -2353,7 +2431,7 @@ class LivePlotter:
             nearest_idx = self._nearest_mass_index_by_x(event.xdata)
             if nearest_idx is not None:
                 self._marker_indices[self._active_marker_label] = nearest_idx
-                self._render_current_view()
+                self._request_view_render()
             return
         elif not self._cursor_probe_enabled:
             try:
@@ -2418,14 +2496,14 @@ class LivePlotter:
             if self._time_span_pick_start is None:
                 self._time_span_pick_start = picked
                 self._time_span_hover = picked
-                self._render_current_view()
+                self._request_view_render()
                 return
             callback = self._time_span_pick_callback
             start = self._time_span_pick_start
             self._time_span_pick_callback = None
             self._time_span_pick_start = None
             self._time_span_hover = None
-            self._render_current_view()
+            self._request_view_render()
             callback(min(start, picked), max(start, picked))
             return
         if self._point_pick_callback is not None and event.inaxes is not None and event.xdata is not None:
@@ -2448,19 +2526,19 @@ class LivePlotter:
                 self._marker_indices.clear()
                 self._active_marker_label = None
                 self._ensure_marker_indices()
-                self._render_current_view()
+                self._request_view_render()
                 return
             if picked is not None:
                 self._active_marker_label = picked
                 nearest_idx = self._nearest_mass_index_by_x(event.xdata)
                 if nearest_idx is not None:
                     self._marker_indices[picked] = nearest_idx
-                    self._render_current_view()
+                    self._request_view_render()
                 return
         if not self._cursor_probe_enabled or event.inaxes is None or event.xdata is None or event.ydata is None:
             return
         self._cursor_anchor_points.append({"role": self._axis_role(event.inaxes), "x": event.xdata, "y": event.ydata, "text": self._cursor_text(event.inaxes, event.xdata, event.ydata).replace("\n", " | ")})
-        self._render_current_view()
+        self._request_view_render()
 
     def _on_mouse_release(self, _event) -> None:
         if self._active_dtg_label_key is not None:
@@ -2591,20 +2669,20 @@ class LivePlotter:
 
     def _delete_dtg_peak_marker(self, peak_key: str) -> None:
         self._dtg_deleted_peak_keys.add(peak_key)
-        self._render_current_view()
+        self._request_view_render()
 
     def _reset_deleted_dtg_markers(self) -> None:
         self._dtg_deleted_peak_keys.clear()
-        self._render_current_view()
+        self._request_view_render()
 
     def _toggle_dtg_significant_peaks(self) -> None:
         self._dtg_show_significant = not self._dtg_show_significant
         self._series_visibility["dtg_peaks"] = self._dtg_show_significant
-        self._render_current_view()
+        self._request_view_render()
 
     def _toggle_dtg_main_events(self) -> None:
         self._dtg_show_main_events = not self._dtg_show_main_events
-        self._render_current_view()
+        self._request_view_render()
 
     def _create_dtg_manual_marker(self, event) -> None:
         analysis = self._dtg_analysis()
@@ -2622,7 +2700,7 @@ class LivePlotter:
         self._dtg_manual_markers.append(
             {"timestamp": timestamps[nearest_idx], "value": value}
         )
-        self._render_current_view()
+        self._request_view_render()
 
     def _is_near_subplot_right_edge(self, event) -> bool:
         if event is None or event.x is None or event.y is None or not self.axes:

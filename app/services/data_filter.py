@@ -88,7 +88,13 @@ class DataFilter:
         return True
 
     def _is_glitch(self, record: MeasurementRecord) -> bool:
-        """Проверяет, является ли запись глюком (резкий скачок с возвратом)."""
+        """Проверяет, является ли запись глюком (резкий скачок с возвратом).
+
+        В реальном потоке печи PV/SV могут резко перейти на рабочий уровень
+        (например, после подключения/перехода режима), и это не должно
+        блокировать запись всех данных. Поэтому жёсткий анти-глюк применяется
+        только к массе.
+        """
         if self._prev_mass is None:
             return False
 
@@ -98,18 +104,6 @@ class DataFilter:
             if delta > self.anti_glitch_threshold:
                 # Это может быть глюк, но нужно проверить следующую запись
                 # Пока считаем глюком
-                return True
-
-        # Проверяем температуру камеры
-        if record.furnace_pv is not None and self._prev_furnace_pv is not None:
-            delta = abs(record.furnace_pv - self._prev_furnace_pv)
-            if delta > self.anti_glitch_threshold:
-                return True
-
-        # Проверяем температуру термопары
-        if record.furnace_sv is not None and self._prev_furnace_sv is not None:
-            delta = abs(record.furnace_sv - self._prev_furnace_sv)
-            if delta > self.anti_glitch_threshold:
                 return True
 
         return False

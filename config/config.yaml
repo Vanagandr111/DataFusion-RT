@@ -1,5 +1,5 @@
 scale:
-  enabled: true
+  enabled: false
   port: COM20
   baudrate: 9600
   timeout: 1.0
@@ -9,7 +9,7 @@ scale:
   p1_poll_interval_sec: 0.1
 furnace:
   enabled: true
-  port: COM16
+  port: COM11
   baudrate: 9600
   bytesize: 7
   parity: E
