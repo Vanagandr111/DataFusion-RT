@@ -89,3 +89,22 @@ config/*~
 
 # NerzulOS data directory
 .auto-claude/
+
+# Win7 build variants
+dist-win7-x86-clean/
+dist-win7-pw-x86/
+build-win7-x86/
+build-win7-pw-x86/
+.venv-win7-pw-32/
+
+# Backup archives
+backups/
+KB2999226.iso
+*.msu
+*.cab
+
+# Agent / session
+.claude/
+.omc/
+AGENT.md
+REPORT_WIN7_BUILD.md
