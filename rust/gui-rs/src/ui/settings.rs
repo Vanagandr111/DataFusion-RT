@@ -11,15 +11,7 @@ pub struct SettingsState {
     pub tab: usize,
 }
 
-const TABS: [&str; 7] = [
-    "Устройства",
-    "Весы",
-    "Печь",
-    "Приложение",
-    "Запись",
-    "Размер шрифта",
-    "Интерфейс и файлы",
-];
+const TABS: [&str; 5] = ["Устройства", "Весы", "Печь", "Приложение", "Интерфейс"];
 
 struct Row {
     label: &'static str,
@@ -130,6 +122,14 @@ fn gear(ui: &mut Ui, center: egui::Pos2, r: f32, col: egui::Color32) {
     p.circle_filled(center, r * 0.2, col);
 }
 
+
+fn rows_font() -> Vec<Row> {
+    vec![
+        Row { label: "Масштаб", hint: "Множитель кеглей интерфейса.", combo: true, check: false },
+        Row { label: "Компактный режим", hint: "Уменьшает отступы в таблицах и карточках.", combo: false, check: true },
+    ]
+}
+
 pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
     let o = panel.min;
     let px = |v: f32| v * SC;
@@ -155,7 +155,7 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
     );
     // баннер тестового режима: спокойная плашка на всю ширину, янтарный текст, без яркой рамки
     let ban = Rect::from_min_size(o + vec2(px(26.92), px(92.3)), vec2(px(1363.85), px(40.0)));
-    ui.painter().rect_filled(ban, 2.0, card_alt());
+    ui.painter().rect_filled(ban, 2.0, c(0x10, 0x18, 0x20));
     label(
         ui,
         ban.left_center() + vec2(px(12.0), 0.0),
@@ -165,7 +165,7 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
             "Тестовый режим выключен. Программа ожидает реальные весы и/или печь."
         },
         10.5,
-        c(0xD8, 0xA8, 0x3F),
+        c(0xFB, 0xBF, 0x24),
         egui::Align2::LEFT_CENTER,
     );
     label(ui, o + vec2(px(26.92), px(132.92)), "Быстрые действия", 10.5, subtext(), Align2::LEFT_TOP);
@@ -186,9 +186,9 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
     {
         // «Сохранить» disabled: приглушённая тёмно-бирюзовая заливка
         let p = ui.painter();
-        p.rect_filled(r_save, 4.0, c(0x1E, 0x5F, 0x58));
-        p.rect_stroke(r_save, 4.0, egui::Stroke::new(1.0, c(0x2A, 0x7A, 0x71)), egui::StrokeKind::Inside);
-        p.text(r_save.center(), Align2::CENTER_CENTER, "Сохранить", egui::FontId::proportional(10.5 * fk()), c(0x8F, 0xB5, 0xB0));
+        p.rect_filled(r_save, 3.0, c(0x23, 0x4A, 0x49));
+        p.rect_stroke(r_save, 3.0, egui::Stroke::new(1.0, c(0x2E, 0x5F, 0x5C)), egui::StrokeKind::Inside);
+        p.text(r_save.center(), Align2::CENTER_CENTER, "Сохранить", egui::FontId::proportional(10.5 * fk()), c(0x4B, 0x5E, 0x6C));
     }
     if button(ui, Rect::from_min_size(hc + vec2(2.0 * (cw + gap), 0.0), vec2(cw, bh)), "s_exit", "Выход", false, text(), 10.5) {
         close = true;
@@ -212,13 +212,12 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
     // ---------- полоса вкладок ----------
     let nb = Rect::from_min_size(o + vec2(px(15.38), px(333.85)), vec2(px(1386.92), px(407.69)));
     let tab_h = px(53.85);
-    ui.painter().rect_filled(nb, 0.0, app_bg());
+    ui.painter().rect_filled(nb, 0.0, c(0x0B, 0x11, 0x17));
     ui.painter().rect_stroke(nb, 0.0, egui::Stroke::new(1.0, c(0xEE, 0xEB, 0xE7)), egui::StrokeKind::Inside);
-    let mut tx = nb.left() + 1.0;
+    let tws = [126.15, 76.15, 75.38, 137.69, 121.54];
+    let mut tx = nb.left() + px(6.15);
     for (i, name) in TABS.iter().enumerate() {
-        let tw = ui.ctx().fonts_mut(|f| {
-            f.layout_no_wrap((*name).to_string(), egui::FontId::new(10.5 * fk(), egui::FontFamily::Name("ss".into())), text()).size().x
-        }) + px(34.0);
+        let tw = px(tws[i]);
         let r = Rect::from_min_size(egui::pos2(tx, nb.top() + 1.0), vec2(tw, tab_h - 1.0));
         let on = st.tab == i;
         let rad = egui::CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 };
@@ -229,7 +228,7 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
         if ui.interact(r, ui.scope_id().with(format!("stab{i}")), egui::Sense::click()).clicked() {
             st.tab = i;
         }
-        tx += tw;
+        tx += tw + px(1.54);
     }
 
     // ---------- контейнер активной вкладки: рамка + ScrollArea ----------
@@ -243,22 +242,27 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             let content = ui.max_rect();
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(content));
-            if st.tab == 0 {
-                devices_tab(&mut child, content, st);
-            } else if st.tab == 5 {
-                label(&mut child, content.min + vec2(px(13.08), px(50.0)), "Масштаб интерфейса", 10.5, text(), Align2::LEFT_TOP);
-                label(&mut child, content.min + vec2(px(13.08), px(94.62)), "Этот блок дублирует управление размером шрифта из главного окна. Изменение применяется ко всей программе.", 10.0, subtext(), Align2::LEFT_TOP);
-                ui.add_space(px(140.0));
-            } else {
-                let rows = match st.tab {
-                    1 => rows_scale(),
-                    2 => rows_furnace(),
-                    3 => rows_app(),
-                    4 => rows_log(),
-                    _ => rows_iface(),
-                };
-                form_tab(&mut child, content, &rows, st.tab == 2);
-                ui.add_space(px(80.0));
+            match st.tab {
+                0 => devices_tab(&mut child, content, st),
+                1 => {
+                    section(&mut child, content, "Весы", rows_scale(), false);
+                }
+                2 => {
+                    section(&mut child, content, "Печь", rows_furnace(), true);
+                }
+                3 => {
+                    section(&mut child, content, "Приложение", rows_app(), false);
+                    let y2 = content.min.y + px(56.92 + 76.15 * rows_app().len() as f32 + 26.0);
+                    section_at(&mut child, content, y2, "Запись", rows_log(), false);
+                }
+                _ => {
+                    label(&mut child, content.min + vec2(px(13.08), px(24.0)), "Масштаб интерфейса", 10.5, text(), Align2::LEFT_TOP);
+                    label_wrap(&mut child, content.min + vec2(px(13.08), px(52.0)), "Этот блок дублирует управление размером шрифта из главного окна. Изменение применяется ко всей программе.", 9.5, subtext(), px(500.0));
+                    let top = content.min.y + px(96.0);
+                    section_at(&mut child, content, top, "Размер шрифта", rows_font(), false);
+                    let y2 = content.min.y + px(56.92 + 76.15 * 3.0 + 26.0);
+                    section_at(&mut child, content, y2, "Интерфейс и файлы", rows_iface(), false);
+                }
             }
         });
     });
@@ -275,33 +279,33 @@ fn devices_tab(ui: &mut Ui, area: Rect, st: &mut SettingsState) {
     // заголовок рамки «Устройства» на линии рамки
     let tp = egui::pos2(lf.left() + px(12.0), lf.top());
     ui.painter().rect_filled(Rect::from_min_size(tp - vec2(2.0, px(8.0)), vec2(px(96.0), px(16.0))), 0.0, card());
-    label(ui, tp, "Устройства", 10.0, text(), Align2::LEFT_TOP);
+    label(ui, tp, "Устройства", 11.5, text(), Align2::LEFT_TOP);
     let b = |dx: f32, dy: f32| lf.min + vec2(px(dx), px(dy));
 
     // строка 1: лейбл | ComboBox | пояснение
-    label(ui, b(13.08, 65.38), "Порт весов", 10.5, text(), Align2::LEFT_TOP);
+    label(ui, b(13.08, 65.38), "Порт весов", 13.0, text(), Align2::LEFT_TOP);
     let r1 = Rect::from_min_size(b(110.77, 58.46), vec2(px(688.46), px(38.46)));
     combo(ui, r1, &mut st.port_scale);
-    label_wrap(ui, b(810.77, 37.69), DEVICES[0].0, 9.5, subtext(), px(528.46));
+    label_wrap(ui, b(810.77, 37.69), DEVICES[0].0, 11.0, subtext(), px(528.46));
     // строка 2
-    label(ui, b(13.08, 133.85), "Порт печи", 10.5, text(), Align2::LEFT_TOP);
+    label(ui, b(13.08, 133.85), "Порт печи", 13.0, text(), Align2::LEFT_TOP);
     let r2 = Rect::from_min_size(b(110.77, 126.92), vec2(px(688.46), px(38.46)));
     combo_ph(ui, r2, &mut st.port_furnace, "COM11");
-    label_wrap(ui, b(810.77, 117.69), DEVICES[1].0, 9.5, subtext(), px(528.46));
+    label_wrap(ui, b(810.77, 117.69), DEVICES[1].0, 11.0, subtext(), px(528.46));
     // чекбокс + подзаголовок
     let cb = Rect::from_min_size(b(13.08, 180.0), vec2(px(16.0), px(16.0)));
-    checkbox(ui, cb, true, "Автопоиск COM-портов при запуске", 10.0);
-    label(ui, b(13.08, 211.54), "Автопоиск подбирает COM-порты отдельно для весов и печи и сразу показывает, что назначено, а что не найдено.", 9.5, subtext(), Align2::LEFT_TOP);
+    checkbox(ui, cb, true, "Автопоиск COM-портов при запуске", 12.0);
+    label_wrap(ui, b(13.08, 211.54), "Автопоиск подбирает COM-порты отдельно для весов и печи и сразу показывает, что назначено, а что не найдено.", 11.0, subtext(), px(900.0));
     // 4 кнопки на всю ширину карточки
     let bf = Rect::from_min_size(b(13.08, 253.08), vec2(px(1326.15), px(38.0)));
     let g = px(10.0);
     let bw = (bf.width() - 3.0 * g) / 4.0;
     for (i, nm) in ["Обновить порты", "Автопоиск", "Проверить весы", "Проверить печь"].iter().enumerate() {
         let r = Rect::from_min_size(bf.min + vec2((bw + g) * i as f32, 0.0), vec2(bw, bf.height()));
-        let _ = button(ui, r, &format!("sda{i}"), nm, false, text(), 10.0);
+        let _ = button(ui, r, &format!("sda{i}"), nm, false, text(), 11.5);
     }
-    label(ui, b(13.08, 312.31), "Автопоиск COM-портов выполняется...", 10.5, subtext(), Align2::LEFT_TOP);
-    label(ui, b(13.08, 332.31), "Режим печи только для чтения. Отправка команд в контроллер из программы отключена, чтобы не конфликтовать с MCGS и не рисковать управлением печью.", 9.5, subtext(), Align2::LEFT_TOP);
+    label(ui, b(13.08, 312.31), "Автопоиск COM-портов выполняется...", 12.0, subtext(), Align2::LEFT_TOP);
+    label(ui, b(13.08, 700.0), "Режим печи только для чтения. Отправка команд в контроллер из программы отключена, чтобы не конфликтовать с MCGS и не рисковать управлением печью.", 9.5, subtext(), Align2::LEFT_TOP);
     label(ui, b(13.08, 366.92), "Драйвер для Adam Highland HCB: HCB Highland USB Driver 64 Bit.\nСтраница загрузки: https://adamequipment.co.uk/support/software-downloads.html", 9.0, subtext(), Align2::LEFT_TOP);
     let _ = button(ui, Rect::from_min_size(b(13.08, 411.54), vec2(px(303.08), px(49.23))), "sd_drv", "Открыть страницу драйвера Adam", false, text(), 10.0);
     label(ui, b(13.08, 486.0), "Быстрая настройка весов Adam для живого графика:\n1. Во время самотестирования нажмите [Mode].\n2. Дойдите до меню F3 SEr.\n3. Выберите интерфейс S USB.\n4. Выберите режим P2 Con для непрерывной передачи.\n5. Установите скорость b 9600.\n6. Установите формат 8n1.\n7. Установите формат For2.\n8. Вернитесь в режим взвешивания кнопкой [Print].\n9. В программе используйте continuous. Если поток нестабилен, включите P1 Prt и опрос командой P.", 9.0, subtext(), Align2::LEFT_TOP);
@@ -310,10 +314,10 @@ fn devices_tab(ui: &mut Ui, area: Rect, st: &mut SettingsState) {
 
 fn combo(ui: &mut Ui, rect: Rect, val: &mut String) {
     let _ = &val;
-    ui.painter().rect_filled(rect, 3.0, c(0x24, 0x31, 0x40));
+    ui.painter().rect_filled(rect, 3.0, c(0x0F, 0x18, 0x21));
     ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(1.0, border()), egui::StrokeKind::Inside);
     let txt: String = if val.is_empty() { "COM20".to_string() } else { val.clone() };
-    label(ui, rect.left_center() + vec2(10.0, 0.0), &txt, 10.5, text(), Align2::LEFT_CENTER);
+    label(ui, rect.left_center() + vec2(10.0, 0.0), &txt, 12.5, text(), Align2::LEFT_CENTER);
     let ax = rect.right() - 22.0;
     let cy = rect.center().y;
     let p = ui.painter();
@@ -324,16 +328,35 @@ fn combo(ui: &mut Ui, rect: Rect, val: &mut String) {
 
 
 fn combo_ph(ui: &mut Ui, rect: Rect, val: &mut String, ph: &str) {
-    ui.painter().rect_filled(rect, 3.0, c(0x24, 0x31, 0x40));
+    ui.painter().rect_filled(rect, 3.0, c(0x0F, 0x18, 0x21));
     ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(1.0, border()), egui::StrokeKind::Inside);
     let txt: String = if val.is_empty() { ph.to_string() } else { val.clone() };
-    label(ui, rect.left_center() + vec2(10.0, 0.0), &txt, 10.5, text(), Align2::LEFT_CENTER);
+    label(ui, rect.left_center() + vec2(10.0, 0.0), &txt, 12.5, text(), Align2::LEFT_CENTER);
     let ax = rect.right() - 22.0;
     let cy = rect.center().y;
     let p = ui.painter();
     p.line_segment([egui::pos2(ax, cy - 3.0), egui::pos2(ax + 10.0, cy - 3.0)], egui::Stroke::new(1.5, subtext()));
     p.line_segment([egui::pos2(ax, cy - 3.0), egui::pos2(ax + 5.0, cy + 3.0)], egui::Stroke::new(1.5, subtext()));
     p.line_segment([egui::pos2(ax + 10.0, cy - 3.0), egui::pos2(ax + 5.0, cy + 3.0)], egui::Stroke::new(1.5, subtext()));
+}
+
+
+/// Блок вкладки: Labelframe с заголовком на рамке и формой внутри.
+fn section(ui: &mut Ui, area: Rect, title: &str, rows: Vec<Row>, wide: bool) {
+    section_at(ui, area, area.min.y, title, rows, wide);
+}
+
+fn section_at(ui: &mut Ui, area: Rect, top: f32, title: &str, rows: Vec<Row>, wide: bool) {
+    let px = |v: f32| v * SC;
+    let lf = Rect::from_min_max(
+        egui::pos2(area.min.x + px(2.0), top),
+        egui::pos2(area.max.x - px(2.0), top + px(56.92 + 76.15 * rows.len() as f32 + 24.0)),
+    );
+    ui.painter().rect_stroke(lf, 2.0, egui::Stroke::new(1.0, c(0x4A, 0x5A, 0x6C)), egui::StrokeKind::Inside);
+    let tp = egui::pos2(lf.left() + px(12.0), lf.top());
+    ui.painter().rect_filled(Rect::from_min_size(tp - vec2(2.0, px(8.0)), vec2(px(96.0), px(16.0))), 0.0, app_bg());
+    label(ui, tp, title, 10.0, text(), Align2::LEFT_TOP);
+    form_tab(ui, Rect::from_min_size(lf.min, lf.size()), &rows, wide);
 }
 
 fn form_tab(ui: &mut Ui, area: Rect, rows: &[Row], wide: bool) {
