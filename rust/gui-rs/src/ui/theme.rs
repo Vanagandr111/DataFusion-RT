@@ -67,6 +67,22 @@ pub fn label_semi(ui: &mut Ui, pos: Pos2, s: &str, size: f32, col: Color32, alig
     );
 }
 
+
+/// Текст с переносом по словам в заданной ширине (как wraplength у ttk.Label).
+pub fn label_wrap(ui: &mut Ui, pos: Pos2, s: &str, size: f32, col: Color32, max_w: f32) {
+    let galley = ui.ctx().fonts_mut(|f| {
+        let mut job = egui::text::LayoutJob::simple(
+            s.to_owned(),
+            FontId::proportional(size * fk()),
+            col,
+            max_w,
+        );
+        job.wrap.max_width = max_w;
+        f.layout_job(job)
+    });
+    ui.painter().galley(pos, galley, col);
+}
+
 /// Кнопка в стиле ttk: Bordered — мягкая с рамкой, Accent — заливка акцентом.
 pub fn button(
     ui: &mut Ui,
