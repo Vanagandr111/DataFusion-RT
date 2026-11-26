@@ -2501,8 +2501,83 @@ impl App {
     }
 
     // ============ модальные диалоги ============
+    fn modal_size(kind: &str) -> (f32, f32) {
+        match kind {
+            "help" | "tools" => (1118.0, 858.0),
+            "about" => (728.0, 442.0),
+            "settings" => (1843.0, 984.0),
+            "scale" => (806.0, 611.0),
+            "edit" => (520.0, 230.0),
+            _ => (520.0, 200.0),
+        }
+    }
+
+    fn modal_title(kind: &str) -> &'static str {
+        match kind {
+            "help" => "Инструкция",
+            "tools" => "Инструменты и расчёты",
+            "about" => "Об авторе",
+            "settings" => "Настройки",
+            "scale" => "Масштаб графика",
+            "edit" => "Редактировать",
+            _ => "DataFusion RT",
+        }
+    }
+
+    fn draw_modal_content(&mut self, kind: &str, ui: &mut egui::Ui, panel: egui::Rect) {
+        match kind {
+            "settings" => self.settings_body3(ui, panel),
+            "scale" => self.scale_body(ui, panel),
+            "help" => {
+                label_bold(ui, egui::pos2(panel.left() + 23.0, panel.top() + 20.0), "Инструкция", 15.0, TEXT(), egui::Align2::LEFT_TOP);
+                let mut t = self.help_tab;
+                Self::notebook(ui, panel, HELP_TABS, &mut t);
+                self.help_tab = t;
+            }
+            "tools" => {
+                label_bold(ui, egui::pos2(panel.left() + 23.0, panel.top() + 20.0), "Инструменты и расчёты", 15.0, TEXT(), egui::Align2::LEFT_TOP);
+                let mut t = self.tools_tab;
+                Self::notebook(ui, panel, TOOLS_TABS, &mut t);
+                self.tools_tab = t;
+            }
+            "about" => Self::about_body(ui, panel),
+            "edit" => {
+                if Self::edit_body(ui, &mut self.edit_buf, panel, self.sel_row, &mut self.sess) {
+                    self.modal = None;
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn draw_modal(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         let Some(kind) = self.modal else { return };
+        if true {
+            let (w, h) = Self::modal_size(kind);
+            let builder = egui::ViewportBuilder::default()
+                .with_title(Self::modal_title(kind))
+                .with_inner_size([w, h])
+                .with_min_inner_size([w, h])
+                .with_resizable(false);
+            let vctx = ui.ctx().clone();
+            let vid = egui::ViewportId::from_hash_of(format!("win_{}", kind));
+            let mut want_close = false;
+            vctx.show_viewport_immediate(vid, builder, |wctx, _class| {
+                if wctx.input(|i| i.viewport().close_requested()) {
+                    want_close = true;
+                }
+                let frame = egui::Frame::NONE.fill(CARD());
+                egui::CentralPanel::default().frame(frame).show(wctx, |ui| {
+                    let panel = ui.max_rect();
+                    self.draw_modal_content(kind, ui, panel);
+                });
+            });
+            if want_close {
+                self.modal = None;
+            }
+            let _ = (w, h, rect);
+            return;
+        }
         let p = ui.painter();
         // затемнение
         p.rect_filled(rect, 0.0, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 120));
@@ -3227,6 +3302,8 @@ impl App {
     fn settings_body3(&mut self, ui: &mut egui::Ui, panel: egui::Rect) {
         use egui::{pos2, vec2, Rect};
         let l = panel.left() + 28.0;
+        label_bold(ui, pos2(l, panel.top() + 33.0), "Параметры подключения и оформления", 20.0, TEXT(), egui::Align2::LEFT_TOP);
+        label(ui, pos2(l, panel.top() + 87.0), "Выберите порты, проверьте связь с приборами, настройте тестовый режим и оформление интерфейса.", 11.5, TEXT(), egui::Align2::LEFT_TOP);
         // баннер тестового режима: y118..178
         let ban = Rect::from_min_size(pos2(l, panel.top() + 118.0), vec2(panel.width() - 53.0, 60.0));
         ui.painter().rect_filled(ban, 4.0, CARD_ALT());
@@ -3262,12 +3339,12 @@ impl App {
             self.modal = None;
         }
         // чекбокс «Автосохранение» + плашка: плашка x623..1805, y300..341
-        let cb = Rect::from_min_size(pos2(x1, panel.top() + 310.0), vec2(22.0, 22.0));
+        let cb = Rect::from_min_size(pos2(x1, panel.top() + 301.0), vec2(22.0, 22.0));
         ui.painter().rect_filled(cb, 3.0, CARD_ALT());
         ui.painter().rect_stroke(cb, 3.0, egui::Stroke::new(1.0, ACCENT()), egui::StrokeKind::Inside);
         ui.painter().text(cb.center(), egui::Align2::CENTER_CENTER, "×", egui::FontId::proportional(16.0 * fk()), ACCENT());
-        label(ui, pos2(cb.right() + 10.0, panel.top() + 316.0), "Автосохранение", 13.0, TEXT(), egui::Align2::LEFT_TOP);
-        let pl = Rect::from_min_size(pos2(panel.left() + 623.0, panel.top() + 300.0), vec2(1182.0, 41.0));
+        label(ui, pos2(cb.right() + 10.0, panel.top() + 302.0), "Автосохранение", 11.0, TEXT(), egui::Align2::LEFT_TOP);
+        let pl = Rect::from_min_size(pos2(panel.left() + 623.0, panel.top() + 291.0), vec2(1182.0, 41.0));
         ui.painter().rect_filled(pl, 5.0, ACCENT());
         ui.painter().text(pl.center(), egui::Align2::CENTER_CENTER, "Автосохранение включено", egui::FontId::new(13.0 * fk(), egui::FontFamily::Name("ss".into())), DARK_ON());
         // пояснение y362
@@ -3347,6 +3424,7 @@ impl App {
         use egui::{pos2, vec2, Rect};
         let l = panel.left() + 20.0;
         let r = panel.right() - 21.0;
+        label_bold(ui, pos2(l, panel.top() + 22.0), "Параметры масштаба", 15.0, TEXT(), egui::Align2::LEFT_TOP);
         // чекбокс y142..164
         label(ui, pos2(l, panel.top() + 64.0), "Настройки применяются ко всем режимам графика", 11.5, TEXT(), egui::Align2::LEFT_TOP);
         label(ui, pos2(l, panel.top() + 92.0), "и сохраняются для PNG.", 11.5, TEXT(), egui::Align2::LEFT_TOP);
