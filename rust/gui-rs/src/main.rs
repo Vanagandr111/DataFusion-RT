@@ -2528,7 +2528,21 @@ impl App {
 
     fn draw_modal_content(&mut self, kind: &str, ui: &mut egui::Ui, panel: egui::Rect) {
         match kind {
-            "settings" => self.settings_body3(ui, panel),
+            "settings" => {
+                let mut s = ui::settings::SettingsState {
+                    port_scale: std::mem::take(&mut self.port_scale),
+                    port_furnace: std::mem::take(&mut self.port_furnace),
+                    test_mode: self.test_mode,
+                    tab: self.set_tab,
+                };
+                if ui::settings::draw(ui, panel, &mut s) {
+                    self.modal = None;
+                }
+                self.port_scale = s.port_scale;
+                self.port_furnace = s.port_furnace;
+                self.test_mode = s.test_mode;
+                self.set_tab = s.tab;
+            }
             "scale" => self.scale_body(ui, panel),
             "help" => {
                 label_bold(ui, egui::pos2(panel.left() + 23.0, panel.top() + 20.0), "Инструкция", 15.0, TEXT(), egui::Align2::LEFT_TOP);
