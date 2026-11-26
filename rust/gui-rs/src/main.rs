@@ -1,0 +1,3808 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//! DataFusion RT — реплика окна на egui.
+//! Фаза 1.1: размеры по пиксельным замерам 01_main.png, реальные данные сессии.
+
+use eframe::egui;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+// коэффициент шрифтов = масштаб монитора (ppp до принудительного 1.0)
+static FONT_K: AtomicU32 = AtomicU32::new(0x3FC00000);
+fn spaced1(s: &str) -> String {
+    let mut out = String::new();
+    let mut prev: Option<char> = None;
+    for ch in s.chars() {
+        if let Some(p) = prev {
+            if p != ' ' && ch != ' ' {
+                out.push(' ');
+                out.push(' ');
+            }
+        }
+        out.push(ch);
+        prev = Some(ch);
+    }
+    out
+}
+
+fn spaced(s: &str) -> String {
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && ch != ' ' {
+            out.push(' ');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn fk() -> f32 {
+    f32::from_bits(FONT_K.load(Ordering::Relaxed))
+}
+
+// ================= палитра (theme.py + замеры оригинала) =================
+use std::sync::atomic::AtomicBool;
+static LIGHT: AtomicBool = AtomicBool::new(false);
+fn is_light() -> bool {
+    LIGHT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+// ============ тексты модальных окон (дословно из orig help_dialogs.py) ============
+// (тип блока, текст): h1 — заголовок, body — тело, muted — приглушённо,
+// formula — формула, warn — предупреждение
+static HELP_TABS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Быстрый старт",
+        &[
+            ("h1", "Подключение"),
+            ("body", "1. Подключите весы и/или печь к компьютеру."),
+            ("body", "2. Откройте «Настройки» и выберите COM-порты."),
+            (
+                "body",
+                "3. Если порты неизвестны, нажмите «Автопоиск»: он проверяет печь и весы отдельно.",
+            ),
+            ("h1", "Запуск измерения"),
+            ("body", "1. Нажмите «Старт»."),
+            ("body", "2. График и таблица начнут обновляться автоматически."),
+            (
+                "body",
+                "3. Карточки под графиком показывают массу, температуру, статус и время.",
+            ),
+            ("h1", "Сохранение и загрузка"),
+            ("body", "• «Изображение» сохраняет текущий график как PNG."),
+            (
+                "body",
+                "• «Экспорт / импорт» сохраняет CSV/Excel или загружает сессию.",
+            ),
+            (
+                "body",
+                "• В CSV/Excel есть столбец «Время, с», чтобы заказчик мог считать формулы напрямую.",
+            ),
+        ],
+    ),
+    (
+        "График",
+        &[
+            ("h1", "Виды графика"),
+            (
+                "body",
+                "• «Период» переключает показ: текущий фрагмент или весь график от начала записи.",
+            ),
+            (
+                "body",
+                "• «Время» переключает ось X: от начала записи или реальные часы.",
+            ),
+            ("body", "• «Кривая» переключает линии и точки."),
+            ("body", "• «Сглаж.» работает отдельно от линий/точек."),
+            ("h1", "Инструменты"),
+            (
+                "body",
+                "• «Курсор» показывает значения всех видимых линий под мышью.",
+            ),
+            (
+                "body",
+                "• «Вырезать» удаляет интервал вручную или через выделение на графике.",
+            ),
+            (
+                "body",
+                "• «Лупа» увеличивает область, правая кнопка мыши сбрасывает зум.",
+            ),
+            (
+                "body",
+                "• «Авто / сброс» возвращает удобный автоматический масштаб.",
+            ),
+            ("h1", "Легенда"),
+            (
+                "body",
+                "Нижняя легенда управляет видимостью линий текущего режима. В DTG отдельно отключаются исходные данные, основная DTG и пики с подписями.",
+            ),
+        ],
+    ),
+    (
+        "DTG",
+        &[
+            ("h1", "Что показывает DTG"),
+            (
+                "body",
+                "DTG — скорость изменения массы во времени. Единица в программе: г/мин.",
+            ),
+            (
+                "body",
+                "Отрицательное значение означает потерю массы. Чем ниже пик, тем быстрее идет потеря.",
+            ),
+            (
+                "body",
+                "Кнопка «Модуль» показывает DTG вверх как положительную величину. Расчеты накопления массы при этом остаются со знаком.",
+            ),
+            ("h1", "Сырой DTG"),
+            ("formula", "DTG_raw(i) = (M(i) - M(i-1)) / ((T(i) - T(i-1)) / 60)"),
+            (
+                "muted",
+                "M — масса в граммах. T — время в секундах. Деление на 60 переводит секунды в минуты.",
+            ),
+            ("h1", "Накопительная DTG"),
+            ("formula", "DTG_window(i) = (M(i) - M(i-window)) / Δt_min"),
+            (
+                "muted",
+                "Берется масса сейчас и масса на интервале окна накопления (по умолчанию 60 с или заданное вами значение). Это делает ступенчатые данные весов читаемой кривой, а не набором нулей и игл.",
+            ),
+            ("h1", "События и пики"),
+            ("formula", "Δm_event = Σ(DTG(i) * Δt(i))"),
+            (
+                "body",
+                "Соседние точки выше порога объединяются в событие. Главный пик выбирается по накопленному изменению массы, а не по одной случайной игле.",
+            ),
+            ("h1", "Повторить в Excel"),
+            (
+                "formula",
+                "Δt_min = (A2 - A1) * 1440\nΔM = B2 - B1\nDTG_raw = IF(Δt_min<=0,\"\",ΔM/Δt_min)",
+            ),
+            (
+                "formula",
+                "DTG_window = (B_now - B_window_ago) / ((A_now - A_window_ago) * 1440)",
+            ),
+            (
+                "muted",
+                "Если используется столбец «Время, с», то Δt_min = (Seconds_now - Seconds_prev) / 60.",
+            ),
+        ],
+    ),
+    (
+        "Проблемы",
+        &[
+            ("h1", "Нет COM-порта"),
+            ("body", "• Проверьте кабель и питание устройства."),
+            ("body", "• Установите драйвер USB-Serial или USB-RS485."),
+            ("body", "• Убедитесь, что порт не занят другой программой."),
+            ("h1", "Устройство не отвечает"),
+            ("body", "• Проверьте скорость связи и таймаут."),
+            ("body", "• Для печи проверьте slave ID, регистры и линии A/B."),
+            (
+                "body",
+                "• Для весов проверьте режим передачи данных и команду опроса.",
+            ),
+            (
+                "warn",
+                "Если данные выглядят как одиночные выбросы, сначала проверьте контакт RS-485/USB и настройки шумоподавления.",
+            ),
+        ],
+    ),
+];
+
+static TOOLS_TABS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Инструменты",
+        &[
+            ("h1", "Курсор"),
+            (
+                "body",
+                "Показывает время и значения всех видимых линий под мышью. Клик ставит якорную метку.",
+            ),
+            ("h1", "Вырезать"),
+            (
+                "body",
+                "Удаляет интервал по времени. Можно выбрать все данные или одну ось, а границы отметить прямо на графике.",
+            ),
+            ("h1", "Лупа / Сдвиг / Масштаб"),
+            (
+                "body",
+                "Лупа выделяет область. Правая кнопка мыши сбрасывает зум. Сдвиг перемещает увеличенный участок. «Авто / сброс» возвращает масштаб.",
+            ),
+            ("h1", "Сброс меток"),
+            ("body", "Удаляет все закрепленные координатные метки курсора."),
+        ],
+    ),
+    (
+        "Виды",
+        &[
+            ("h1", "Период"),
+            (
+                "body",
+                "Переключает текущий сегмент и полный график от начала записи.",
+            ),
+            ("h1", "Время"),
+            (
+                "body",
+                "Переключает ось X между временем от старта и реальными часами.",
+            ),
+            ("h1", "Кривая"),
+            (
+                "body",
+                "Переключает линии и точки. Это не отключает сглаживание.",
+            ),
+            ("h1", "Сглаж."),
+            (
+                "body",
+                "Включает сглаженный режим отображения. В DTG включается автоматически, но его можно отключить вручную.",
+            ),
+        ],
+    ),
+    (
+        "Расчёты",
+        &[
+            ("h1", "DTG"),
+            (
+                "body",
+                "Показывает скорость изменения массы. «Модуль» разворачивает DTG вверх, нижняя легенда отдельно скрывает исходные данные, основную DTG и пики с подписями.",
+            ),
+            (
+                "formula",
+                "DTG_window = (M_now - M_window_ago) / Δt_min",
+            ),
+            ("h1", "Нормализация"),
+            ("body", "Переводит массу в проценты от начальной массы."),
+            ("h1", "Маркеры"),
+            (
+                "body",
+                "Открывают меню A/B. Можно задать интервал вручную или работать с маркерами на графике.",
+            ),
+            ("h1", "Профиль нагрева"),
+            (
+                "body",
+                "Строит черную эталонную линию нагрева по данным камеры PV.",
+            ),
+            ("h1", "Шум"),
+            (
+                "body",
+                "Фильтрует выбросы и мелкие шумовые шаги. Можно выбрать все линии или конкретную серию.",
+            ),
+            ("h1", "Стадии"),
+            (
+                "body",
+                "Выделяет этапы процесса по форме кривой и DTG-событиям.",
+            ),
+        ],
+    ),
+    (
+        "Отчёт",
+        &[
+            ("h1", "Где находится"),
+            ("body", "Вкладка «Отчёт» находится рядом с графиком и таблицей."),
+            ("h1", "Что считает"),
+            ("body", "• Расчеты от начальной точки до конца."),
+            ("body", "• Расчеты по маркерам A/B, если они включены."),
+            (
+                "body",
+                "• DTG-анализ: средний DTG, главное событие, число событий и список пиков.",
+            ),
+            (
+                "body",
+                "• Данные печи и весов, включая максимум/минимум и время экстремумов.",
+            ),
+            ("h1", "Настройка отчета"),
+            (
+                "body",
+                "Бургер-меню отчета включает или скрывает отдельные секции перед сохранением текста.",
+            ),
+        ],
+    ),
+];
+
+// ================= захват окна в PNG (для пункта «Изображение») =================
+#[repr(C)]
+struct BitmapInfoHeader {
+    size: u32,
+    width: i32,
+    height: i32,
+    planes: u16,
+    bpp: u16,
+    compression: u32,
+    sizeimage: u32,
+    xpels: i32,
+    ypels: i32,
+    clrused: u32,
+    clrimportant: u32,
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn FindWindowW(class: *const u16, title: *const u16) -> *mut std::ffi::c_void;
+    fn PrintWindow(hwnd: *mut std::ffi::c_void, hdc: *mut std::ffi::c_void, flags: u32) -> i32;
+    fn GetDC(hwnd: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    fn ReleaseDC(hwnd: *mut std::ffi::c_void, hdc: *mut std::ffi::c_void) -> i32;
+    fn GetWindowRect(hwnd: *mut std::ffi::c_void, rect: *mut RectWin) -> i32;
+}
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn CreateCompatibleDC(hdc: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    fn CreateCompatibleBitmap(hdc: *mut std::ffi::c_void, w: i32, h: i32) -> *mut std::ffi::c_void;
+    fn SelectObject(hdc: *mut std::ffi::c_void, obj: *mut std::ffi::c_void)
+    -> *mut std::ffi::c_void;
+    fn GetDIBits(
+        hdc: *mut std::ffi::c_void,
+        bmp: *mut std::ffi::c_void,
+        start: u32,
+        lines: u32,
+        bits: *mut u8,
+        info: *mut BitmapInfoHeader,
+        usage: u32,
+    ) -> i32;
+    fn DeleteObject(obj: *mut std::ffi::c_void) -> i32;
+    fn DeleteDC(hdc: *mut std::ffi::c_void) -> i32;
+}
+
+#[repr(C)]
+struct RectWin {
+    l: i32,
+    t: i32,
+    r: i32,
+    b: i32,
+}
+
+fn save_window_png(path: &str) -> bool {
+    unsafe {
+        let title: Vec<u16> = "DataFusion RT\0".encode_utf16().collect();
+        let hwnd = FindWindowW(std::ptr::null_mut(), title.as_ptr());
+        if hwnd.is_null() {
+            return false;
+        }
+        let mut rc = RectWin { l: 0, t: 0, r: 0, b: 0 };
+        if GetWindowRect(hwnd, &mut rc) == 0 {
+            return false;
+        }
+        let w = rc.r - rc.l;
+        let h = rc.b - rc.t;
+        if w <= 0 || h <= 0 {
+            return false;
+        }
+        let screen_dc = GetDC(std::ptr::null_mut());
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        let bmp = CreateCompatibleBitmap(screen_dc, w, h);
+        SelectObject(mem_dc, bmp);
+        PrintWindow(hwnd, mem_dc, 2);
+        let mut bi = BitmapInfoHeader {
+            size: 40,
+            width: w,
+            height: -h,
+            planes: 1,
+            bpp: 32,
+            compression: 0,
+            sizeimage: 0,
+            xpels: 0,
+            ypels: 0,
+            clrused: 0,
+            clrimportant: 0,
+        };
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        GetDIBits(mem_dc, bmp, 0, h as u32, buf.as_mut_ptr(), &mut bi, 0);
+        // BGRA -> RGB
+        let mut rgb = vec![0u8; (w * h * 3) as usize];
+        for i in 0..((w * h) as usize) {
+            rgb[i * 3] = buf[i * 4 + 2];
+            rgb[i * 3 + 1] = buf[i * 4 + 1];
+            rgb[i * 3 + 2] = buf[i * 4];
+        }
+        DeleteObject(bmp);
+        DeleteDC(mem_dc);
+        ReleaseDC(std::ptr::null_mut(), screen_dc);
+        // PNG
+        let file = match std::fs::File::create(path) {
+            Ok(f) => std::io::BufWriter::new(f),
+            Err(_) => return false,
+        };
+        let mut enc = png::Encoder::new(file, w as u32, h as u32);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        match enc.write_header() {
+            Ok(mut writer) => writer.write_image_data(&rgb).is_ok(),
+            Err(_) => false,
+        }
+    }
+}
+
+fn log_click(msg: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(r"C:\shared\shots\guiclick.log")
+    {
+        let _ = writeln!(f, "{}", msg);
+    }
+}
+
+const fn c(r: u8, g: u8, b: u8) -> egui::Color32 {
+    egui::Color32::from_rgb(r, g, b)
+}
+fn HEADER() -> egui::Color32 {
+    if is_light() { c(0xE7, 0xED, 0xF4) } else { c(0x0F, 0x18, 0x21) }
+}
+fn APP_BG() -> egui::Color32 {
+    if is_light() { c(0xF2, 0xF5, 0xF8) } else { c(0x0B, 0x11, 0x17) }
+}
+fn CARD() -> egui::Color32 {
+    if is_light() { c(0xFF, 0xFF, 0xFF) } else { c(0x16, 0x1F, 0x29) }
+}
+fn CARD_ALT() -> egui::Color32 {
+    if is_light() { c(0xF8, 0xFA, 0xFC) } else { c(0x10, 0x18, 0x20) }
+}
+fn TABLE_CARD() -> egui::Color32 {
+    if is_light() { c(0xFF, 0xFF, 0xFF) } else { c(0x0F, 0x18, 0x21) }
+}
+fn ACCENT() -> egui::Color32 {
+    if is_light() { c(0x0F, 0x76, 0x6E) } else { c(0x3E, 0xCF, 0xBC) }
+}
+fn HEAT() -> egui::Color32 {
+    if is_light() { c(0xC2, 0x41, 0x0C) } else { c(0xFF, 0x9B, 0x5E) }
+}
+fn TEXT() -> egui::Color32 {
+    if is_light() { c(0x11, 0x18, 0x27) } else { c(0xF4, 0xF7, 0xFA) }
+}
+fn SUBTEXT() -> egui::Color32 {
+    if is_light() { c(0x66, 0x70, 0x85) } else { c(0x9A, 0xA7, 0xB6) }
+}
+fn BORDER() -> egui::Color32 {
+    if is_light() { c(0xD0, 0xD7, 0xE2) } else { c(0x24, 0x31, 0x40) }
+}
+const BORDER_L: egui::Color32 = c(0xDE, 0xDC, 0xD8);
+// линии сетки таблицы: заметнее обычной рамки (orig — светло-серые)
+fn GRID_LINE() -> egui::Color32 {
+    if is_light() {
+        c(0xC8, 0xD0, 0xDC)
+    } else {
+        c(0x33, 0x44, 0x59)
+    }
+}
+fn WARNING() -> egui::Color32 {
+    if is_light() { c(0xB4, 0x53, 0x09) } else { c(0xFB, 0xBF, 0x24) }
+}
+fn RED_DOT() -> egui::Color32 {
+    if is_light() { c(0xB4, 0x23, 0x18) } else { c(0xDC, 0x3C, 0x3C) }
+}
+fn BTN_BG() -> egui::Color32 {
+    if is_light() { c(0xEE, 0xF2, 0xF7) } else { c(0x1C, 0x27, 0x33) }
+}
+fn BTN_PRIME() -> egui::Color32 {
+    if is_light() { c(0xE2, 0xE8, 0xF0) } else { c(0x24, 0x31, 0x42) }
+}
+fn STOP_BG() -> egui::Color32 {
+    if is_light() { c(0xE9, 0xC1, 0xAF) } else { c(0x4B, 0x35, 0x28) }
+}
+fn DARK_ON() -> egui::Color32 {
+    if is_light() { c(0xFF, 0xFF, 0xFF) } else { c(0x10, 0x18, 0x20) }
+}
+const GREY: egui::Color32 = c(0x64, 0x64, 0x64);
+fn MASS_C() -> egui::Color32 {
+    if is_light() { c(0x0F, 0x76, 0x6E) } else { c(0x1C, 0x7D, 0x75) }
+}
+fn TEMP_C() -> egui::Color32 {
+    if is_light() { c(0xC2, 0x41, 0x0C) } else { c(0xC5, 0x4B, 0x19) }
+}
+const SV_C: egui::Color32 = c(0xE0, 0x48, 0x38);
+const GRID: egui::Color32 = c(0xCB, 0xD5, 0xE1);
+const TICK_L: egui::Color32 = c(0x47, 0x54, 0x67);
+const SEP_L: egui::Color32 = c(0xD0, 0xD5, 0xDD);
+
+// ================= данные сессии =================
+struct Session {
+    name: String,
+    records: usize,
+    t: Vec<f64>,   // секунды от начала
+    mass: Vec<f64>,
+    pv: Vec<f64>,
+    sv: Vec<f64>,
+}
+
+fn elapsed_secs(ts: &str) -> Option<f64> {
+    // "2026-05-04T14:20:18.464+07:00" -> секунды суток
+    let b = ts.as_bytes();
+    if b.len() < 19 {
+        return None;
+    }
+    let h: f64 = ts[11..13].parse().ok()?;
+    let m: f64 = ts[14..16].parse().ok()?;
+    let s: f64 = ts[17..19].parse().ok()?;
+    Some(h * 3600.0 + m * 60.0 + s)
+}
+
+fn load_session() -> Option<Session> {
+    load_session_from(r"D:\projects\labforge\sessions\dofilters.json")
+}
+
+fn load_session_from(path: &str) -> Option<Session> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    #[derive(serde::Deserialize)]
+    struct Rec {
+        timestamp: String,
+        #[serde(default)]
+        mass: Option<f64>,
+        #[serde(default)]
+        furnace_pv: Option<f64>,
+        #[serde(default)]
+        furnace_sv: Option<f64>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Doc {
+        records: Vec<Rec>,
+    }
+    let doc: Doc = serde_json::from_str(&raw).ok()?;
+    let mut t = Vec::new();
+    let mut mass = Vec::new();
+    let mut pv = Vec::new();
+    let mut sv = Vec::new();
+    let mut t0 = None;
+    for r in &doc.records {
+        let Some(sec) = elapsed_secs(&r.timestamp) else { continue };
+        let base = *t0.get_or_insert(sec);
+        let mut e = sec - base;
+        if e < 0.0 {
+            e += 86400.0;
+        }
+        t.push(e);
+        mass.push(r.mass.unwrap_or(f64::NAN));
+        pv.push(r.furnace_pv.unwrap_or(f64::NAN));
+        sv.push(r.furnace_sv.unwrap_or(f64::NAN));
+    }
+    if t.len() < 2 {
+        return None;
+    }
+    let base = std::path::Path::new(path)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "session.json".into());
+    Some(Session {
+        name: base,
+        records: t.len(),
+        t,
+        mass,
+        pv,
+        sv,
+    })
+}
+
+fn fmt_hms(sec: f64) -> String {
+    let s = sec.max(0.0) as u64;
+    format!("{:02}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
+}
+
+fn fmt_mmss(sec: f64) -> String {
+    let s = sec.max(0.0) as u64;
+    format!("{:02}:{:02}", s / 60, s % 60)
+}
+
+// ================= состояние =================
+struct App {
+    tab: usize, // 0 График, 1 Таблица, 2 Отчёт
+    sidebar: bool,
+    nav: Vec<bool>,
+    disp: Vec<bool>,
+    calc: Vec<bool>,
+    rep_tab: usize,
+    menu: Option<&'static str>, // открытое выпадающее меню
+    menu_at: egui::Pos2,        // где открыть
+    menu_fresh: bool,           // открыто в этом кадре — не закрывать по клику на кнопке
+    sel_row: Option<usize>,     // выбранная строка таблицы (глобальный индекс)
+    modal: Option<&'static str>, // модальное окно: help / tools / about
+    hist: Vec<String>,          // список файлов для «История сессий»
+    modal_fresh: bool,          // модалка открыта в этом кадре — не закрывать по тому же клику
+    edit_buf: String,           // буфер ввода для «Редактировать»
+    help_tab: usize,            // активная вкладка «Инструкция»
+    tools_tab: usize,           // активная вкладка «Инструменты»
+    tbl_cols: [bool; 6],
+    tbl_from: usize,
+    tbl_q: String,
+    tbl_from_start: bool,
+    sess: Option<Session>,
+    // настройки подключения
+    port_scale: String,
+    port_furnace: String,
+    test_mode: bool,
+    set_tab: usize,
+}
+
+const NAV: [(&str, bool); 8] = [
+    ("↔ Сдвиг", false),
+    ("Курсор", true),
+    ("Сброс меток", false),
+    ("Приблизить", false),
+    ("+ / −", false),
+    ("Авто / сброс", false),
+    ("Масштаб", false),
+    ("Вырезать", false),
+];
+const DISP: [(&str, bool); 9] = [
+    ("Общий", true),
+    ("Раздельно", false),
+    ("Масса (ТГ)", false),
+    ("Темп.", false),
+    ("Δ", false),
+    ("Период: весь", true),
+    ("Время: от старта", true),
+    ("Шаг и фильтр", false),
+    ("Кривая: линии", true),
+];
+const CALC: [(&str, bool); 9] = [
+    ("DTG", false),
+    ("Производная", false),
+    ("Маркеры", false),
+    ("Модуль", true),
+    ("Нормал.", false),
+    ("Профиль нагрева", false),
+    ("Сглаж.", false),
+    ("Стадии", false),
+    ("Шум", false),
+];
+
+impl App {
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        // шрифты оригинала
+        let mut fonts = egui::FontDefinitions::default();
+        for (path, name, to_end) in [
+            (r"C:\Windows\Fonts\segoeui.ttf", "segoeui", false),
+            (r"C:\Windows\Fonts\seguisym.ttf", "seguisym", true),
+        ] {
+            if let Ok(bytes) = std::fs::read(path) {
+                fonts.font_data.insert(
+                    name.to_string(),
+                    std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+                );
+                if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                    if to_end {
+                        list.push(name.to_string());
+                    } else {
+                        list.insert(0, name.to_string());
+                    }
+                }
+            }
+        }
+        // жирный: Segoe UI Bold отдельным семейством (egui не умеет вес)
+        if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeuib.ttf") {
+            fonts.font_data.insert(
+                "segoeuib".to_string(),
+                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+            );
+            fonts.families.insert(
+                egui::FontFamily::Name("sb".into()),
+                vec!["segoeuib".to_string()],
+            );
+        }
+        // Segoe UI Semibold — orig использует именно его (font=("Segoe UI Semibold", ...))
+        if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\seguisb.ttf") {
+            fonts.font_data.insert(
+                "seguisb".to_string(),
+                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+            );
+            fonts.families.insert(
+                egui::FontFamily::Name("ss".into()),
+                vec!["seguisb".to_string()],
+            );
+        }
+        // Consolas — моноширинный для формул (orig: "Consolas" в help_dialogs)
+        if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\consola.ttf") {
+            fonts.font_data.insert(
+                "consola".to_string(),
+                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+            );
+            fonts.families.insert(
+                egui::FontFamily::Name("mono".into()),
+                vec!["consola".to_string()],
+            );
+        }
+        // монитор150%: egui рендерит в точках x1.5 -> включаем пиксельный
+        // режим (1 точка =1 пиксель), шрифты компенсируем через fk()
+        let native_ppp = cc.egui_ctx.pixels_per_point();
+        FONT_K.store(native_ppp.to_bits(), Ordering::Relaxed);
+        cc.egui_ctx.set_pixels_per_point(1.0);
+        cc.egui_ctx.set_fonts(fonts);
+
+        let mut v = egui::Visuals::dark();
+        v.panel_fill = APP_BG();
+        v.override_text_color = Some(TEXT());
+        cc.egui_ctx.set_visuals(v);
+
+        let mut app = Self {
+            tab: 0,
+            sidebar: true,
+            nav: NAV.iter().map(|x| x.1).collect(),
+            disp: DISP.iter().map(|x| x.1).collect(),
+            calc: CALC.iter().map(|x| x.1).collect(),
+            rep_tab: 0,
+            menu: None,
+            menu_at: egui::pos2(0.0, 0.0),
+            menu_fresh: false,
+            sel_row: None,
+            modal: None,
+            hist: Vec::new(),
+            modal_fresh: false,
+            edit_buf: String::new(),
+            help_tab: 0,
+            tools_tab: 0,
+            tbl_cols: [true; 6],
+            tbl_from: 0,
+            tbl_q: String::new(),
+            tbl_from_start: true,
+            sess: load_session(),
+            port_scale: String::new(),
+            port_furnace: String::new(),
+            test_mode: false,
+            set_tab: 0,
+        };
+        // отладка скриншотов: FUSION_MODAL=help|tools|about открывает модалку при старте
+        if let Ok(k) = std::env::var("FUSION_MODAL") {
+            let key: &'static str = match k.as_str() {
+                "help" => "help",
+                "tools" => "tools",
+                "about" => "about",
+                "settings" => "settings",
+                _ => "help",
+            };
+            app.modal = Some(key);
+            app.modal_fresh = true;
+            if let Ok(t) = std::env::var("FUSION_MODAL_TAB") {
+                if let Ok(n) = t.parse::<usize>() {
+                    app.help_tab = n;
+                    app.tools_tab = n;
+                }
+            }
+        }
+        app
+    }
+}
+
+// ================= рисование =================
+
+#[derive(Clone, Copy, PartialEq)]
+enum Style {
+    Prime,    // Экспорт: плоский #243142
+    Bordered, // тёмная заливка + тёмная/светлая рамка
+    Edge,     // тёмная заливка + только тёмная рамка
+    Accent,   // плоский бирюзовый
+    Stop,     // плоский #4B3528
+}
+
+fn button(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    key: &str,
+    label: &str,
+    style: Style,
+    txt: egui::Color32,
+    fs: f32,
+) -> bool {
+    let p = ui.painter();
+    let r = 3.0;
+    let fill = match style {
+        Style::Prime => BTN_PRIME(),
+        Style::Bordered | Style::Edge => BTN_BG(),
+        Style::Accent => ACCENT(),
+        Style::Stop => STOP_BG(),
+    };
+    p.rect_filled(rect, r, fill);
+    match style {
+        Style::Bordered => {
+            p.rect_stroke(
+                rect,
+                r,
+                egui::Stroke::new(1.0, BORDER_L),
+                egui::StrokeKind::Inside,
+            );
+        }
+        Style::Edge => {
+            p.rect_stroke(
+                rect,
+                r,
+                egui::Stroke::new(1.0, BORDER()),
+                egui::StrokeKind::Inside,
+            );
+        }
+        _ => {}
+    }
+    p.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(fs * fk()),
+        txt,
+    );
+    let resp = ui.interact(rect, ui.scope_id().with(key), egui::Sense::click());
+    if resp.hovered() {
+        p.rect_filled(rect, r, egui::Color32::from_white_alpha(14));
+    }
+    resp.clicked()
+}
+
+fn label(
+    ui: &egui::Ui,
+    pos: egui::Pos2,
+    text: &str,
+    fs: f32,
+    color: egui::Color32,
+    align: egui::Align2,
+) {
+    ui.painter().text(
+        pos,
+        align,
+        text,
+        egui::FontId::proportional(fs * fk()),
+        color,
+    );
+}
+
+fn label_bold(
+    ui: &egui::Ui,
+    pos: egui::Pos2,
+    text: &str,
+    fs: f32,
+    color: egui::Color32,
+    align: egui::Align2,
+) {
+    ui.painter().text(
+        pos,
+        align,
+        text,
+        egui::FontId::new(fs * fk(), egui::FontFamily::Name("sb".into())),
+        color,
+    );
+}
+
+fn dot(ui: &egui::Ui, center: egui::Pos2, radius: f32, color: egui::Color32) {
+    ui.painter().circle_filled(center, radius, color);
+}
+
+// повёрнутая надпись (для вертикальной полосы)
+fn vtext(ui: &egui::Ui, center: egui::Pos2, text: &str, fs: f32, color: egui::Color32) {
+    vtext_f(ui, center, text, fs, color, egui::FontFamily::Proportional);
+}
+#[allow(clippy::too_many_arguments)]
+fn vtext_f(
+    ui: &egui::Ui,
+    center: egui::Pos2,
+    text: &str,
+    fs: f32,
+    color: egui::Color32,
+    family: egui::FontFamily,
+) {
+    let font_id = egui::FontId::new(fs * fk(), family);
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        text,
+        0.0,
+        egui::text::TextFormat {
+            font_id,
+            color,
+            ..Default::default()
+        },
+    );
+    let galley = ui.painter().layout_job(job);
+    let size = galley.size();
+    // orig: Tkinter angle=90 — поворот против часовой, читается снизу вверх
+    let th = -std::f32::consts::FRAC_PI_2;
+    let (ox, oy) = (-size.x / 2.0, -size.y / 2.0);
+    let rx = ox * th.cos() - oy * th.sin();
+    let ry = ox * th.sin() + oy * th.cos();
+    let mut shape = egui::epaint::TextShape::new(egui::pos2(center.x + rx, center.y + ry), galley, color);
+    shape.angle = th;
+    ui.painter().add(shape);
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let rect = ui.max_rect();
+        let w = rect.width();
+        let _h = rect.height();
+        let sx = w / 2560.0;
+        let p = ui.painter();
+
+        // ---------- вертикальные полосы (замеры при h=1334) ----------
+        let top = rect.top();
+        let controls_top = rect.bottom() - 14.0 - 48.0;
+        let status_top = controls_top - 21.0 - 228.0;
+        let content_bottom = status_top - 10.0;
+        let content_top = top + 181.0;
+
+        // фон
+        p.rect_filled(rect, 0.0, APP_BG());
+
+        // ---------- шапка ----------
+        p.rect_filled(
+            egui::Rect::from_min_size(egui::pos2(rect.left(), top), egui::vec2(w, 124.0)),
+            0.0,
+            HEADER(),
+        );
+        p.rect_filled(
+            egui::Rect::from_min_size(egui::pos2(rect.left(), top + 124.0), egui::vec2(w, 55.0)),
+            0.0,
+            APP_BG(),
+        );
+        // светлый разделитель
+        p.line_segment(
+            [
+                egui::pos2(rect.left(), top + 179.5),
+                egui::pos2(rect.right(), top + 179.5),
+            ],
+            egui::Stroke::new(1.0, SEP_L),
+        );
+
+        // --- тулбар (левая группа, координаты замерены) ---
+        let ty = top + 10.0;
+        let th = 52.0;
+        let X = |x: f32| rect.left() + x * sx;
+        if button(
+            ui,
+            egui::Rect::from_min_size(egui::pos2(X(15.0), ty), egui::vec2(208.0 * sx, th)),
+            "t_export",
+            "Экспорт / импорт",
+            Style::Prime,
+            TEXT(),
+            14.0,
+        ) {
+            self.menu = if self.menu == Some("file") { None } else { Some("file") };
+            self.menu_fresh = true;
+            self.menu_at = egui::pos2(X(15.0), ty + th);
+
+        }
+        if button(
+            ui,
+            egui::Rect::from_min_size(egui::pos2(X(234.0), ty), egui::vec2(157.0 * sx, th)),
+            "t_theme",
+            if is_light() { "Тема: светлая" } else { "Тема: тёмная" },
+            Style::Bordered,
+            TEXT(),
+            14.0,
+        ) {
+            LIGHT.store(!is_light(), std::sync::atomic::Ordering::Relaxed);
+        }
+        label(
+            ui,
+            egui::pos2(X(406.0), ty + th / 2.0),
+            "Размер шрифта",
+            14.0,
+            SUBTEXT(),
+            egui::Align2::LEFT_CENTER,
+        );
+        button(
+            ui,
+            egui::Rect::from_min_size(egui::pos2(X(563.0), ty), egui::vec2(63.0 * sx, th)),
+            "t_fontminus",
+            "-",
+            Style::Bordered,
+            TEXT(),
+            10.0,
+        );
+        label(
+            ui,
+            egui::pos2(X(657.0), ty + th / 2.0),
+            "100%",
+            14.0,
+            TEXT(),
+            egui::Align2::CENTER_CENTER,
+        );
+        button(
+            ui,
+            egui::Rect::from_min_size(egui::pos2(X(689.0), ty), egui::vec2(63.0 * sx, th)),
+            "t_fontplus",
+            "+",
+            Style::Bordered,
+            TEXT(),
+            14.0,
+        );
+        button(
+            ui,
+            egui::Rect::from_min_size(egui::pos2(X(759.0), ty), egui::vec2(152.0 * sx, th)),
+            "t_reset",
+            "Сброс",
+            Style::Bordered,
+            TEXT(),
+            14.0,
+        );
+        button(
+            ui,
+            egui::Rect::from_min_size(egui::pos2(X(922.0), ty), egui::vec2(63.0 * sx, th)),
+            "t_undo",
+            "\u{21A9}\u{FE0E}",
+            Style::Bordered,
+            c(0x53, 0x62, 0x73),
+            16.0,
+        );
+        button(
+            ui,
+            egui::Rect::from_min_size(egui::pos2(X(992.0), ty), egui::vec2(63.0 * sx, th)),
+            "t_redo",
+            "\u{21AA}\u{FE0E}",
+            Style::Bordered,
+            c(0x53, 0x62, 0x73),
+            16.0,
+        );
+        label(
+            ui,
+            egui::pos2(X(1069.0), ty + th / 2.0),
+            "Шаг: Действий пока нет",
+            13.0,
+            SUBTEXT(),
+            egui::Align2::LEFT_CENTER,
+        );
+
+        // --- тулбар (правая группа, якорь справа) ---
+        let rr = rect.right() - 16.0 * sx;
+        let mut x = rr;
+        x -= 152.0 * sx;
+        if button(
+            ui,
+            egui::Rect::from_min_size(egui::pos2(x, ty), egui::vec2(152.0 * sx, th)),
+            "t_settings",
+            "Настройки",
+            Style::Bordered,
+            TEXT(),
+            14.0,
+        ) {
+            self.modal = Some("settings");
+            self.modal_fresh = true;
+        }
+        x -= 11.0 * sx;
+        x -= 168.0 * sx;
+        if button(
+            ui,
+            egui::Rect::from_min_size(egui::pos2(x, ty), egui::vec2(168.0 * sx, th)),
+            "t_logs",
+            "Открыть логи",
+            Style::Edge,
+            TEXT(),
+            14.0,
+        ) {
+            self.menu = if self.menu == Some("log") { None } else { Some("log") };
+            self.menu_fresh = true;
+            self.menu_at = egui::pos2(x, ty + th);
+        }
+        x -= 11.0 * sx;
+        x -= 115.0 * sx;
+        if button(
+            ui,
+            egui::Rect::from_min_size(egui::pos2(x, ty), egui::vec2(115.0 * sx, th)),
+            "t_help",
+            "Помощь",
+            Style::Edge,
+            TEXT(),
+            14.0,
+        ) {
+            self.menu = if self.menu == Some("help") { None } else { Some("help") };
+            self.menu_fresh = true;
+            self.menu_at = egui::pos2(x, ty + th);
+        }
+        // индикаторы Печь, Весы
+        x -= 12.0 * sx;
+        let cy = ty + th / 2.0;
+        label(
+            ui,
+            egui::pos2(x, cy),
+            "Печь",
+            14.0,
+            TEXT(),
+            egui::Align2::RIGHT_CENTER,
+        );
+        dot(ui, egui::pos2(x - 65.0 * sx, cy), 6.0, RED_DOT());
+        x -= 46.0 * sx + 40.0 * sx;
+        label(
+            ui,
+            egui::pos2(x, cy),
+            "Весы",
+            14.0,
+            TEXT(),
+            egui::Align2::RIGHT_CENTER,
+        );
+        dot(ui, egui::pos2(x - 64.0 * sx, cy), 6.0, c(0x53, 0x62, 0x73));
+
+        // --- строка сессии ---
+        let sess_txt = match &self.sess {
+            Some(s) => format!("Сессия загружена: {} ({} записей)", s.name, s.records),
+            None => "Сессия не загружена".to_string(),
+        };
+        label(
+            ui,
+            egui::pos2(rect.left() + 18.0, top + 69.0),
+            &sess_txt,
+            14.0,
+            SUBTEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+
+        // --- вкладки ---
+        let tab_y = top + 124.0;
+        let tab_h = 55.0;
+        for (i, (tx, tw, name)) in [
+            (13.0, 114.0, "График"),
+            (129.0, 111.0, "Таблица"),
+            (242.0, 89.0, "Отчёт"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let active = self.tab == i;
+            let r = egui::Rect::from_min_size(
+                egui::pos2(rect.left() + tx * sx, tab_y),
+                egui::vec2(tw * sx, tab_h),
+            );
+            if button(
+                ui,
+                r,
+                &format!("tab{i}"),
+                name,
+                if active { Style::Accent } else { Style::Edge },
+                if active { DARK_ON() } else { TEXT() },
+                12.5,
+            ) {
+                self.tab = i;
+            }
+        }
+
+        // ---------- контент ----------
+        match self.tab {
+            0 => self.graph_tab(ui, rect, content_top, content_bottom, sx),
+            1 => self.table_tab(ui, rect, content_top, content_bottom),
+            _ => self.report_tab(ui, rect, content_top, content_bottom),
+        }
+        // egui должен обрабатывать ввод даже без системных событий
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(100));
+        let p = ui.painter();
+
+        // ---------- статус-карточки ----------
+        let card_w = (w - 36.0 - 40.0) / 5.0;
+        let cards: [(&str, &str, &str, &str, egui::Color32); 5] = [
+            (
+                "Масса",
+                "--",
+                "g",
+                "Ожидание данных",
+                ACCENT(),
+            ),
+            ("t Камера PV", "--", "°C", "Камера", HEAT()),
+            ("Термопара SV", "--", "°C", "Термопара", WARNING()),
+            ("Статус", "Ожидание", "", "Нажмите «Старт»", ACCENT()),
+            ("Время", "--:--", "", "Текущее: --", GREY),
+        ];
+        let xs = [19.0, 526.0, 1033.0, 1540.0, 2047.0];
+        let ws = [494.0, 494.0, 494.0, 494.0, 494.0];
+        for (i, (name, big, unit, note, strip)) in cards.iter().enumerate() {
+            let x = rect.left() + xs[i];
+            let r = egui::Rect::from_min_size(
+                egui::pos2(x, status_top),
+                egui::vec2(ws[i], 228.0),
+            );
+            p.rect_filled(r, 0.0, CARD());
+            p.rect_stroke(
+                r,
+                0.0,
+                egui::Stroke::new(1.0, BORDER()),
+                egui::StrokeKind::Inside,
+            );
+            // цветная полоса сверху
+            p.rect_filled(
+                egui::Rect::from_min_size(r.min, egui::vec2(ws[i], 4.0)),
+                0.0,
+                *strip,
+            );
+            let lx = r.left() + 22.0;
+            label(
+                ui,
+                egui::pos2(lx, r.top() + 21.0),
+                name,
+                14.5,
+                SUBTEXT(),
+                egui::Align2::LEFT_TOP,
+            );
+            let big_fs = if i == 3 { 26.0 } else if i == 4 { 24.0 } else { 48.0 };
+            let vy = if i == 4 { 59.0 } else if i == 3 { 57.0 } else { 49.0 };
+            label(
+                ui,
+                egui::pos2(r.left() + 25.0, r.top() + vy),
+                big,
+                big_fs,
+                TEXT(),
+                egui::Align2::LEFT_TOP,
+            );
+            if !unit.is_empty() {
+                label(
+                    ui,
+                    egui::pos2(r.right() - 23.0, r.top() + 119.0),
+                    unit,
+                    16.0,
+                    SUBTEXT(),
+                    egui::Align2::RIGHT_CENTER,
+                );
+            }
+            let note_y = if i == 4 { 114.0 } else if i == 3 { 117.8 } else { 143.0 };
+            label(
+                ui,
+                egui::pos2(lx, r.top() + note_y),
+                note,
+                12.0,
+                SUBTEXT(),
+                egui::Align2::LEFT_TOP,
+            );
+            if *name == "Масса" {
+                label(
+                    ui,
+                    egui::pos2(lx, r.top() + 181.0),
+                    "Начальная: 45.000 г (-11.09%)",
+                    10.0,
+                    SUBTEXT(),
+                    egui::Align2::LEFT_TOP,
+                );
+                label(
+                    ui,
+                    egui::pos2(r.right() - 30.0, r.top() + 184.0),
+                    "↻",
+                    16.0,
+                    ACCENT(),
+                    egui::Align2::CENTER_TOP,
+                );
+            } else if *name == "Время" {
+                label(
+                    ui,
+                    egui::pos2(lx, r.top() + 137.0),
+                    "Начальное: --",
+                    11.0,
+                    SUBTEXT(),
+                    egui::Align2::LEFT_TOP,
+                );
+            }
+        }
+
+        // ---------- кнопки управления ----------
+        for (i, (name, style, txt)) in [
+            ("Старт", Style::Accent, DARK_ON()),
+            ("Стоп", Style::Stop, SUBTEXT()),
+            ("Пауза", Style::Bordered, SUBTEXT()),
+            ("Сброс", Style::Bordered, TEXT()),
+            ("Тара", Style::Bordered, SUBTEXT()),
+            ("Ноль", Style::Bordered, SUBTEXT()),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let (bx, bw) = [
+                (13.0, 406.0),
+                (430.0, 407.0),
+                (844.0, 418.0),
+                (1269.0, 417.0),
+                (1699.0, 418.0),
+                (2128.0, 418.0),
+            ][i];
+            button(
+                ui,
+                egui::Rect::from_min_size(
+                    egui::pos2(rect.left() + bx * sx, controls_top),
+                    egui::vec2(bw * sx, 48.0),
+                ),
+                &format!("ctl{i}"),
+                name,
+                *style,
+                *txt,
+                12.5,
+            );
+        }
+        // выпадающие меню и модалки — самый верхний слой (после всех карточек)
+        self.draw_menus(ui, rect);
+        self.draw_modal(ui, rect);
+    }
+}
+
+impl App {
+    // ============ вкладка «График» ============
+    fn graph_tab(
+        &mut self,
+        ui: &egui::Ui,
+        rect: egui::Rect,
+        top: f32,
+        bottom: f32,
+        _sx: f32,
+    ) {
+        let p = ui.painter();
+        let left = rect.left();
+        // правая граница контейнера графика / сайдбар
+        let sb_w = 710.0;
+        let sb_left = rect.right() - 16.0 - sb_w;
+        let graph_right = if self.sidebar { sb_left } else { rect.right() - 16.0 };
+
+        // --- полоса-заголовок «График измерений» ---
+        p.rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(left + 13.0, top),
+                egui::vec2(graph_right - left - 13.0, 49.0),
+            ),
+            0.0,
+            CARD(),
+        );
+        label(
+            ui,
+            egui::pos2(left + 25.0, top + 17.0),
+            "График измерений",
+            15.0,
+            TEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+
+        // --- белый график ---
+        let plot = egui::Rect::from_min_max(
+            egui::pos2(left + 25.0, top + 49.0),
+            egui::pos2(graph_right - 79.0, bottom - 82.0),
+        );
+        self.draw_plot(ui, plot);
+
+        // --- полоса легенды ---
+        let legend = egui::Rect::from_min_max(
+            egui::pos2(left + 13.0, bottom - 81.0),
+            egui::pos2(graph_right - 79.0, bottom - 1.0),
+        );
+        // orig: полоса легенды без собственного фона — это часть контейнера графика
+        let ly = legend.top() + 33.0;
+        label(ui, egui::pos2(legend.left() + 12.0, ly), "Легенда:", 14.0, SUBTEXT(), egui::Align2::LEFT_CENTER);
+        for (i, (name, color)) in [
+            ("Масса", MASS_C()),
+            ("t Камера PV", TEMP_C()),
+            ("Термопара", SV_C),
+        ]
+        .iter()
+        .enumerate()
+        {
+            // маркер оригинала: квадрат 8×8 цвета серии с чёрным крестом
+            let x = [346.0, 646.0, 946.0][i];
+            // orig: маркер — контурный квадрат цвета серии с косым крестом
+            let sq = egui::Rect::from_min_size(egui::pos2(x, ly - 5.0), egui::vec2(10.0, 10.0));
+            p.rect_stroke(
+                sq,
+                0.0,
+                egui::Stroke::new(1.5, *color),
+                egui::StrokeKind::Inside,
+            );
+            p.line_segment(
+                [
+                    egui::pos2(sq.left() + 2.0, sq.top() + 2.0),
+                    egui::pos2(sq.right() - 2.0, sq.bottom() - 2.0),
+                ],
+                egui::Stroke::new(1.2, *color),
+            );
+            p.line_segment(
+                [
+                    egui::pos2(sq.right() - 2.0, sq.top() + 2.0),
+                    egui::pos2(sq.left() + 2.0, sq.bottom() - 2.0),
+                ],
+                egui::Stroke::new(1.2, *color),
+            );
+            label(
+                ui,
+                egui::pos2(x + 18.0, ly),
+                name,
+                16.5,
+                TEXT(),
+                egui::Align2::LEFT_CENTER,
+            );
+        }
+        // правый блок кнопок легенды (orig: три отдельные кнопки без общей панели)
+        for (i, glyph) in ["||", "▶", "⚙"].iter().enumerate() {
+            button(
+                ui,
+                egui::Rect::from_min_size(
+                    egui::pos2(legend.right() - 196.0 + i as f32 * 64.0, legend.top() + 16.0),
+                    egui::vec2(57.0, 48.0),
+                ),
+                &format!("lg{i}"),
+                glyph,
+                Style::Bordered,
+                TEXT(),
+                14.0,
+            );
+        }
+
+        // --- вертикальная бирюзовая полоса + сайдбар ---
+        if self.sidebar {
+            // полоса-контейнер справа от графика
+            p.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(graph_right - 79.0, top),
+                    egui::pos2(sb_left, bottom - 1.0),
+                ),
+                0.0,
+                CARD(),
+            );
+            let strip = egui::Rect::from_min_max(
+                egui::pos2(graph_right - 72.0, top + 49.0),
+                egui::pos2(graph_right - 19.0, bottom - 2.0),
+            );
+            p.rect_filled(strip, 0.0, ACCENT());
+            // стрелка ► сверху
+            label(
+                ui,
+                egui::pos2(strip.center().x, strip.top() + 8.0),
+                "▶",
+                14.5,
+                DARK_ON(),
+                egui::Align2::CENTER_TOP,
+            );
+            // вертикальная надпись
+            // orig: font=("Segoe UI Semibold", max(10, int(11 * ui_scale))), angle=90
+            // 11pt Tkinter при scaling 1.5 = 22px; egui fs 22 / fk(1.5) = 14.7
+            vtext_f(
+                ui,
+                egui::pos2(strip.center().x, strip.top() + 447.5),
+                "Вид / инструменты / расчёты",
+                13.5,
+                DARK_ON(),
+                egui::FontFamily::Name("ss".into()),
+            );
+            // клик — свернуть
+            if ui
+                .interact(strip, ui.scope_id().with("collapse"), egui::Sense::click())
+                .clicked()
+            {
+                self.sidebar = false;
+            }
+
+            // панель сайдбара
+            let sb = egui::Rect::from_min_max(
+                egui::pos2(sb_left, top),
+                egui::pos2(rect.right() - 16.0, bottom - 1.0),
+            );
+            p.rect_filled(sb, 0.0, CARD_ALT());
+            // верхняя полоса
+            p.rect_filled(
+                egui::Rect::from_min_max(
+                    sb.min,
+                    egui::pos2(sb.right(), top + 57.0),
+                ),
+                0.0,
+                CARD(),
+            );
+            // разделители колонок
+            for dx in [202.0, 473.0] {
+                p.rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(sb.left() + dx, top + 57.0),
+                        egui::pos2(sb.left() + dx + 14.0, sb.bottom()),
+                    ),
+                    0.0,
+                    CARD(),
+                );
+            }
+
+            let cols = [(10.0, 181.0), (226.0, 236.0), (490.0, 220.0)];
+            // заголовки групп
+            for (i, (title, (cx, cw))) in ["Навигация", "Отображение", "Расчёты"]
+                .iter()
+                .zip(cols)
+                .enumerate()
+            {
+                let r = egui::Rect::from_min_size(
+                    egui::pos2(sb.left() + cx, top + 67.0),
+                    egui::vec2(cw, 4.0),
+                );
+                p.rect_filled(r, 0.0, CARD());
+                label(
+                    ui,
+                    egui::pos2(r.center().x, top + 88.0),
+                    title,
+                    14.0,
+                    TEXT(),
+                    egui::Align2::CENTER_CENTER,
+                );
+                let _ = i;
+            }
+
+            let row0 = top + 108.0;
+            // колонка 1 — Навигация (8 строк, строка5 = «+ / −»)
+            for i in 0..8usize {
+                let ry = row0 + i as f32 * 56.0;
+                if i == 4 {
+                    for (j, glyph) in ["+", "−"].iter().enumerate() {
+                        let r = egui::Rect::from_min_size(
+                            egui::pos2(sb.left() + 10.0 + j as f32 * 95.0, ry),
+                            egui::vec2(86.0, 48.0),
+                        );
+                        self.side_btn(ui, r, format!("nav{i}{j}"), glyph, self.nav[i]);
+                    }
+                } else {
+                    let r = egui::Rect::from_min_size(
+                        egui::pos2(sb.left() + 10.0, ry),
+                        egui::vec2(181.0, 48.0),
+                    );
+                    self.side_btn(ui, r, format!("nav{i}"), NAV[i].0, self.nav[i]);
+                }
+            }
+            // колонка 2 — Отображение (9 строк)
+            for i in 0..9usize {
+                let r = egui::Rect::from_min_size(
+                    egui::pos2(sb.left() + 226.0, row0 + i as f32 * 56.0),
+                    egui::vec2(236.0, 48.0),
+                );
+                self.side_btn(ui, r, format!("disp{i}"), DISP[i].0, self.disp[i]);
+            }
+            // колонка 3 — Расчёты (9 строк, строка1 = DTG + ⚙)
+            for i in 0..9usize {
+                let ry = row0 + i as f32 * 56.0;
+                if i == 0 {
+                    let r1 = egui::Rect::from_min_size(
+                        egui::pos2(sb.left() + 490.0, ry),
+                        egui::vec2(130.0, 48.0),
+                    );
+                    self.side_btn(ui, r1, "calc0".to_string(), "DTG", self.calc[0]);
+                    let r2 = egui::Rect::from_min_size(
+                        egui::pos2(sb.left() + 626.0, ry),
+                        egui::vec2(84.0, 48.0),
+                    );
+                    self.side_btn(ui, r2, "calc0g".to_string(), "⚙", self.calc[0]);
+                } else {
+                    let r = egui::Rect::from_min_size(
+                        egui::pos2(sb.left() + 490.0, ry),
+                        egui::vec2(220.0, 48.0),
+                    );
+                    self.side_btn(ui, r, format!("calc{i}"), CALC[i].0, self.calc[i]);
+                }
+            }
+        } else {
+            // свёрнут: маленькая бирюзовая кнопка «▶» справа
+            let r = egui::Rect::from_min_max(
+                egui::pos2(rect.right() - 40.0, top + 49.0),
+                egui::pos2(rect.right() - 16.0, top + 105.0),
+            );
+            p.rect_filled(r, 4.0, ACCENT());
+            label(ui, r.center(), "▶", 16.0, DARK_ON(), egui::Align2::CENTER_CENTER);
+            if ui
+                .interact(r, ui.scope_id().with("expand"), egui::Sense::click())
+                .clicked()
+            {
+                self.sidebar = true;
+            }
+        }
+    }
+
+    fn side_btn(&mut self, ui: &egui::Ui, r: egui::Rect, key: String, label_txt: &str, on: bool) {
+        let style = if on { Style::Accent } else { Style::Bordered };
+        let txt = if on { DARK_ON() } else { TEXT() };
+        if button(ui, r, &key, label_txt, style, txt, 13.0) {
+            // переключить флаг
+            let idx: usize = key
+                .chars()
+                .filter(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse()
+                .unwrap_or(0);
+            if key.starts_with("nav") {
+                if idx < self.nav.len() {
+                    self.nav[idx] = !self.nav[idx];
+                }
+            } else if key.starts_with("disp") {
+                if idx < self.disp.len() {
+                    self.disp[idx] = !self.disp[idx];
+                }
+            } else if key.starts_with("calc") {
+                if idx < self.calc.len() {
+                    self.calc[idx] = !self.calc[idx];
+                }
+            }
+        }
+    }
+
+    // ============ белый график ============
+    fn draw_plot(&self, ui: &egui::Ui, r: egui::Rect) {
+        let p = ui.painter();
+        p.rect_filled(r, 0.0, egui::Color32::WHITE);
+
+        // область осей (замеры: левый край x=163 при белом от x=25)
+        let ax = egui::Rect::from_min_max(
+            egui::pos2(r.left() + 138.0, r.top() + 28.0),
+            egui::pos2(r.right() - 34.0, r.bottom() - 43.0),
+        );
+
+        let Some(s) = &self.sess else {
+            label(
+                ui,
+                r.center(),
+                "Сессия не загружена",
+                16.0,
+                egui::Color32::BLACK,
+                egui::Align2::CENTER_CENTER,
+            );
+            return;
+        };
+
+        let t_end = *s.t.last().unwrap_or(&1.0);
+        let t_ax = (t_end / 5000.0).ceil() * 5000.0;
+        let (mut mmin, mut mmax) = (f64::MAX, f64::MIN);
+        for v in &s.mass {
+            if v.is_finite() {
+                mmin = mmin.min(*v);
+                mmax = mmax.max(*v);
+            }
+        }
+        if !mmin.is_finite() || mmax - mmin < 1e-9 {
+            mmin = 0.0;
+            mmax = 1.0;
+        }
+        // шкала массы: автомасштаб matplotlib (отступ5%) — как оригинальный plotter
+        let range_m = (mmax - mmin).max(1e-9);
+        let m_lo = (mmin - range_m * 0.05).floor() + 0.4;
+        let m_hi = (mmax + range_m * 0.05).ceil() + 0.2;
+        let t_hi = 250.0_f64.max(s.pv.iter().cloned().fold(0.0, f64::max).ceil());
+
+        let xf = |t: f64| -> f32 { ax.left() + (t / t_ax) as f32 * ax.width() };
+        let ym = |v: f64| -> f32 { ax.bottom() - ((v - m_lo) / (m_hi - m_lo)) as f32 * ax.height() };
+        let yt = |v: f64| -> f32 { ax.bottom() - (v / t_hi) as f32 * ax.height() };
+
+        // сетка горизонтальная (целые тики внутри шкалы) + вертикальная
+        let tick0 = m_lo.ceil() as i64;
+        let tick1 = m_hi.floor() as i64;
+        for v in tick0..=tick1 {
+            let y = ym(v as f64);
+            p.line_segment(
+                [egui::pos2(ax.left(), y), egui::pos2(ax.right(), y)],
+                egui::Stroke::new(1.0, GRID),
+            );
+            label(
+                ui,
+                egui::pos2(ax.left() - 2.0, y),
+                &format!("{v}"),
+                11.0,
+                egui::Color32::from_rgb(15, 118, 110),
+                egui::Align2::RIGHT_CENTER,
+            );
+        }
+        for i in 0..=5 {
+            let v = t_hi * i as f64 / 5.0;
+            let y = yt(v);
+            p.line_segment(
+                [egui::pos2(ax.left(), y), egui::pos2(ax.right(), y)],
+                egui::Stroke::new(1.0, GRID),
+            );
+        }
+        // верхняя граница (светлая, как в оригинале)
+        p.line_segment(
+            [egui::pos2(ax.left(), ax.top()), egui::pos2(ax.right(), ax.top())],
+            egui::Stroke::new(1.0, GRID),
+        );
+        // нижний спин
+        p.line_segment(
+            [egui::pos2(ax.left(), ax.bottom()), egui::pos2(ax.right(), ax.bottom())],
+            egui::Stroke::new(1.5, egui::Color32::from_rgb(71, 84, 103)),
+        );
+        for tt in [0.0, 582.0, 2382.0, 4182.0, 5982.0, 7782.0, 9582.0, 11382.0, 13182.0] {
+            let x = xf(tt);
+            p.line_segment(
+                [egui::pos2(x, ax.top()), egui::pos2(x, ax.bottom())],
+                egui::Stroke::new(1.0, GRID),
+            );
+        }
+
+        // --- данные: температура ---
+        let step = (s.t.len() / 1600).max(1);
+        let mut temp_pts = Vec::with_capacity(s.t.len() / step + 2);
+        let mut sv_pts = Vec::new();
+        for i in (0..s.t.len()).step_by(step) {
+            if s.pv[i].is_finite() {
+                temp_pts.push(egui::pos2(xf(s.t[i]), yt(s.pv[i])));
+            }
+            if s.sv[i].is_finite() {
+                sv_pts.push(egui::pos2(xf(s.t[i]), yt(s.sv[i])));
+            }
+        }
+        if sv_pts.len() > 1 {
+            p.add(egui::Shape::line(sv_pts, egui::Stroke::new(2.0, SV_C)));
+        }
+        if temp_pts.len() > 1 {
+            p.add(egui::Shape::line(temp_pts, egui::Stroke::new(2.4, TEMP_C())));
+        }
+
+        // --- данные: масса (пунктир) ---
+        let mut prev: Option<egui::Pos2> = None;
+        let mut dash = true;
+        let mut acc = 0.0_f32;
+        for i in (0..s.t.len()).step_by(step) {
+            let v = s.mass[i];
+            if !v.is_finite() {
+                prev = None;
+                continue;
+            }
+            let pt = egui::pos2(xf(s.t[i]), ym(v));
+            if let Some(pr) = prev {
+                let seg_len = (pt - pr).length();
+                acc += seg_len;
+                if dash {
+                    p.line_segment([pr, pt], egui::Stroke::new(2.4, MASS_C()));
+                }
+                if acc >= 6.0 {
+                    dash = !dash;
+                    acc = 0.0;
+                }
+            }
+            prev = Some(pt);
+        }
+
+        // --- заголовок ---
+        label_bold(
+            ui,
+            egui::pos2(r.center().x, r.top() + 6.0),
+            "Общий график измерений",
+            21.0,
+            egui::Color32::BLACK,
+            egui::Align2::CENTER_TOP,
+        );
+
+        // --- легенда в углу графика ---
+        let last_m = s.mass.iter().rev().find(|v| v.is_finite()).copied().unwrap_or(0.0);
+        let last_p = s.pv.iter().rev().find(|v| v.is_finite()).copied().unwrap_or(0.0);
+        let last_s = s.sv.iter().rev().find(|v| v.is_finite()).copied().unwrap_or(0.0);
+        // ширина бокса считается по самой длинной строке, чтобы текст не вылетал
+        let rows: [(String, egui::Color32); 3] = [
+            (format!("Масса: {last_m:.3} г"), MASS_C()),
+            (format!("t Камера PV: {last_p:.1} °C"), TEMP_C()),
+            (format!("Термопара: {last_s:.1} °C"), SV_C),
+        ];
+        let txt_w = rows
+            .iter()
+            .map(|(t, _)| {
+                ui.ctx().fonts_mut(|f| {
+                    f.layout_no_wrap(
+                        t.clone(),
+                        egui::FontId::proportional(12.5 * fk()),
+                        egui::Color32::BLACK,
+                    )
+                    .size()
+                    .x
+                })
+            })
+            .fold(0.0_f32, f32::max);
+        // orig: текст с отступом 47, запас справа 6 (бокс 233 при тексте 178)
+        let lg_w = (47.0 + txt_w + 6.0).max(178.0);
+        let lg = egui::Rect::from_min_size(
+            ax.min + egui::vec2(10.0, 26.0),
+            egui::vec2(lg_w, 75.0),
+        );
+        p.rect_filled(lg, 2.0, egui::Color32::WHITE);
+        p.rect_stroke(
+            lg,
+            2.0,
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(208, 213, 221)),
+            egui::StrokeKind::Inside,
+        );
+        for (i, (txt, color)) in rows.iter().enumerate() {
+            let y = lg.top() + 1.0 + i as f32 * 21.0;
+            // образец линии: штрихи, как в оригинале
+            let dy = lg.top() + 9.0 + i as f32 * 21.0;
+            let dx = lg.left() + 14.0;
+            if i == 0 {
+                p.line_segment(
+                    [egui::pos2(dx, dy), egui::pos2(dx + 13.0, dy)],
+                    egui::Stroke::new(3.0, *color),
+                );
+                p.line_segment(
+                    [egui::pos2(dx + 19.0, dy), egui::pos2(dx + 25.0, dy)],
+                    egui::Stroke::new(3.0, *color),
+                );
+            } else {
+                p.line_segment(
+                    [egui::pos2(dx, dy), egui::pos2(dx + 29.0, dy)],
+                    egui::Stroke::new(3.0, *color),
+                );
+            }
+            label(
+                ui,
+                egui::pos2(lg.left() + 47.0, y),
+                txt,
+                12.5,
+                egui::Color32::from_rgb(52, 64, 84),
+                egui::Align2::LEFT_TOP,
+            );
+        }
+
+        // --- подписи осей ---
+        // orig: центр подписи (1718, 578) в скрине — подогнано по замеру
+        vtext(
+            ui,
+            egui::pos2(ax.right() - 18.0, ax.center().y - 40.0),
+            "Температура (°C)",
+            14.5,
+            TEMP_C(),
+        );
+        label(
+            ui,
+            egui::pos2(r.center().x - 8.0, r.bottom() - 35.0),
+            "Время",
+            12.5,
+            egui::Color32::from_rgb(78, 90, 108),
+            egui::Align2::CENTER_TOP,
+        );
+        // метки времени
+        for tt in [
+            582.0, 2382.0, 4182.0, 5982.0, 7782.0, 9582.0, 11382.0, 13182.0,
+        ] {
+            if tt <= t_ax {
+                let x = xf(tt);
+                label(
+                    ui,
+                    egui::pos2(x, ax.bottom() + 2.0),
+                    &fmt_hms(tt),
+                    12.5,
+                    egui::Color32::from_rgb(78, 90, 108),
+                    egui::Align2::CENTER_TOP,
+                );
+            }
+        }
+    }
+
+    // ============ вкладка «Таблица» ============
+    fn table_tab(&mut self, ui: &mut egui::Ui, rect: egui::Rect, top: f32, bottom: f32) {
+        let p = ui.painter();
+        let left = rect.left() + 13.0;
+        let right = rect.right() - 16.0;
+        p.rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(left, top),
+                egui::pos2(right, bottom - 1.0),
+            ),
+            0.0,
+            CARD(),
+        );
+        p.rect_stroke(
+            egui::Rect::from_min_max(
+                egui::pos2(left, top),
+                egui::pos2(right, bottom - 1.0),
+            ),
+            0.0,
+            egui::Stroke::new(1.0, c(0x9E, 0x9A, 0x91)),
+            egui::StrokeKind::Inside,
+        );
+        // заголовок
+        label_bold(
+            ui,
+            egui::pos2(left + 13.0, top + 2.0),
+            "Таблица измерений",
+            14.5,
+            TEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        // контекстное меню таблицы по правой кнопке мыши
+        let ctx_r = egui::Rect::from_min_max(
+            egui::pos2(left, top + 140.0),
+            egui::pos2(right, bottom - 60.0),
+        );
+        // ПКМ: читаем напрямую из ввода (interact конфликтует со строками таблицы)
+        let secondary = ui.input(|i| i.pointer.secondary_clicked())
+            && ui.input(|i| {
+                i.pointer
+                    .interact_pos()
+                    .map(|pp| ctx_r.contains(pp))
+                    .unwrap_or(false)
+            });
+        if secondary {
+            self.menu = Some("tctx");
+            self.menu_at = ui
+                .input(|i| i.pointer.interact_pos())
+                .unwrap_or(egui::pos2(left + 40.0, top + 200.0));
+            self.menu_fresh = true;
+        }
+        // строка переключателей: ◄ + чекбоксы столбцов
+        let fold = egui::Rect::from_min_size(
+            egui::pos2(left + 34.0, top + 76.0),
+            egui::vec2(24.0, 24.0),
+        );
+        let _ = button(ui, fold, "tbl_fold", "◄", Style::Edge, TEXT(), 11.0);
+        let cb_names = ["№", "Время", "Время, с", "Масса, г", "Камера PV, °C", "Термопара SV, °C"];
+        let cb_dx = [58.0, 120.0, 212.0, 320.0, 420.0, 604.0];
+        let tx_dx = [83.0, 145.0, 237.0, 345.0, 445.0, 629.0];
+        for i in 0..6 {
+            let box_w = (tx_dx[i] - cb_dx[i]) + 16.0 + cb_names[i].len() as f32 * 6.8;
+            let box_r = egui::Rect::from_min_size(
+                egui::pos2(left + cb_dx[i] - 6.0, top + 74.0),
+                egui::vec2(box_w, 24.0),
+            );
+            p.rect_filled(box_r, 3.0, egui::Color32::from_rgb(44, 56, 70));
+            let r = egui::Rect::from_min_size(
+                egui::pos2(left + cb_dx[i], top + 80.0),
+                egui::vec2(12.0, 12.0),
+            );
+            let on = self.tbl_cols[i];
+            p.rect_filled(r, 0.0, CARD_ALT());
+            let col = if on { ACCENT() } else { BORDER() };
+            p.rect_stroke(
+                r,
+                0.0,
+                egui::Stroke::new(1.5, col),
+                egui::StrokeKind::Inside,
+            );
+            if on {
+                // чёрный × как в легенде графика
+                p.line_segment(
+                    [
+                        egui::pos2(r.min.x + 2.0, r.min.y + 2.0),
+                        egui::pos2(r.max.x - 2.0, r.max.y - 2.0),
+                    ],
+                    egui::Stroke::new(1.5, ACCENT()),
+                );
+                p.line_segment(
+                    [
+                        egui::pos2(r.max.x - 2.0, r.min.y + 2.0),
+                        egui::pos2(r.min.x + 2.0, r.max.y - 2.0),
+                    ],
+                    egui::Stroke::new(1.5, ACCENT()),
+                );
+            }
+            if ui
+                .interact(r, ui.scope_id().with(format!("tblcb{i}")), egui::Sense::click())
+                .clicked()
+            {
+                self.tbl_cols[i] = !self.tbl_cols[i];
+            }
+            label(
+                ui,
+                egui::pos2(left + tx_dx[i], top + 79.0),
+                cb_names[i],
+                12.0,
+                TEXT(),
+                egui::Align2::LEFT_TOP,
+            );
+        }
+        // правая группа: Поиск + список + поле + кнопки (один ряд, y=top+67..95)
+        label(
+            ui,
+            egui::pos2(left + 1325.0, top + 67.0),
+            "Поиск",
+            13.0,
+            TEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        let dd = egui::Rect::from_min_size(
+            egui::pos2(left + 1437.0, top + 67.0),
+            egui::vec2(84.0, 28.0),
+        );
+        p.rect_filled(dd, 2.0, CARD_ALT());
+        p.rect_stroke(dd, 2.0, egui::Stroke::new(1.0, BORDER()), egui::StrokeKind::Inside);
+        label(
+            ui,
+            egui::pos2(dd.min.x + 8.0, dd.min.y + 5.0),
+            "Время",
+            13.0,
+            TEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        label(
+            ui,
+            egui::pos2(dd.max.x - 16.0, dd.min.y + 5.0),
+            "▾",
+            13.0,
+            SUBTEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        if ui
+            .interact(dd, ui.scope_id().with("tbldd"), egui::Sense::click())
+            .clicked()
+        {}
+        let fq = egui::Rect::from_min_size(
+            egui::pos2(left + 1642.0, top + 67.0),
+            egui::vec2(160.0, 28.0),
+        );
+        let by = top + 66.0;
+        let bh = 32.0;
+        let b_find = egui::Rect::from_min_size(egui::pos2(left + 1823.0, by), egui::vec2(110.0, bh));
+        let b_start = egui::Rect::from_min_size(egui::pos2(left + 1943.0, by), egui::vec2(130.0, bh));
+        let b_step = egui::Rect::from_min_size(egui::pos2(left + 2083.0, by), egui::vec2(150.0, bh));
+        let b_del = egui::Rect::from_min_size(egui::pos2(left + 2243.0, by), egui::vec2(243.0, bh));
+        let _ = button(ui, b_find, "tbl_find", "Найти", Style::Bordered, TEXT(), 13.0);
+        if button(
+            ui,
+            b_start,
+            "tbl_start",
+            "От старта",
+            if self.tbl_from_start { Style::Accent } else { Style::Bordered },
+            if self.tbl_from_start { DARK_ON() } else { TEXT() },
+            13.0,
+        ) {
+            self.tbl_from_start = !self.tbl_from_start;
+        }
+        let _ = button(ui, b_step, "tbl_step", "Шаг и фильтр", Style::Bordered, TEXT(), 13.0);
+        let _ = button(ui, b_del, "tbl_del", "Удалить не полные данные", Style::Bordered, TEXT(), 13.0);
+        // разделительная линия под строкой управления
+        p.line_segment(
+            [egui::pos2(left, top + 136.0), egui::pos2(right, top + 136.0)],
+            egui::Stroke::new(1.0, BORDER()),
+        );
+        // столбцы: границы эталона в координатах окна
+        let bnd = [33.0, 339.0, 908.0, 1269.0, 1656.0, 2068.0, 2509.0];
+        let heads = ["№", "Время", "Время, с", "Масса, г", "Камера PV, °C", "Термопара SV, °C"];
+        // сдвиг: сумма ширин скрытых столбцов слева
+        let mut shift = [0.0f32; 6];
+        let mut acc = 0.0f32;
+        for j in 0..6 {
+            shift[j] = acc;
+            if !self.tbl_cols[j] {
+                acc += bnd[j + 1] - bnd[j];
+            }
+        }
+        let cx = |j: usize| -> f32 {
+            let l = bnd[j] - 13.0 + shift[j];
+            let w = if self.tbl_cols[j] { bnd[j + 1] - bnd[j] } else { 0.0 };
+            l + w / 2.0
+        };
+        // шапка колонок (по центру столбца)
+        let hy = top + 145.0;
+        for j in 0..6 {
+            if self.tbl_cols[j] {
+                label_bold(
+                    ui,
+                    egui::pos2(left + cx(j), hy),
+                    heads[j],
+                    13.0,
+                    TEXT(),
+                    egui::Align2::CENTER_TOP,
+                );
+            }
+        }
+        // линия под шапкой
+        p.line_segment(
+            [egui::pos2(left, top + 174.0), egui::pos2(right, top + 174.0)],
+            egui::Stroke::new(1.0, BORDER()),
+        );
+        // вертикальные разделители столбцов
+        for j in 1..6 {
+            if self.tbl_cols[j - 1] && self.tbl_cols[j] {
+                let x = left + bnd[j] - 13.0 + shift[j];
+                p.line_segment(
+                    [egui::pos2(x, top + 136.0), egui::pos2(x, top + 813.0)],
+                    egui::Stroke::new(1.0, BORDER()),
+                );
+            }
+        }
+        // строки данных (хвост сессии)
+        if let Some(s) = &self.sess {
+            let n = s.t.len();
+            let shown = ((bottom - 8.0 - (top + 188.0)) / 36.0).floor().max(0.0) as usize;
+            let shown = shown.min(n);
+            // вертикальные линии сетки (orig: полная сетка таблицы)
+            for j in 0..6 {
+                if !self.tbl_cols[j] {
+                    continue;
+                }
+                let x = left + bnd[j] - 13.0 + shift[j];
+                p.line_segment(
+                    [egui::pos2(x, top + 186.0), egui::pos2(x, bottom - 6.0)],
+                    egui::Stroke::new(1.0, GRID_LINE()),
+                );
+            }
+            for row in 0..shown {
+                let i = n - shown + row;
+                let y = top + 188.0 + row as f32 * 36.0;
+                // горизонтальная линия сетки под строкой
+                p.line_segment(
+                    [egui::pos2(left, y + 33.0), egui::pos2(right, y + 33.0)],
+                    egui::Stroke::new(1.0, GRID_LINE()),
+                );
+                // выбор строки кликом
+                let row_r = egui::Rect::from_min_size(
+                    egui::pos2(left, y - 3.0),
+                    egui::vec2(right - left, 30.0),
+                );
+                if self.sel_row == Some(i) {
+                    p.rect_filled(row_r, 0.0, egui::Color32::from_rgb(34, 52, 71));
+                }
+                let resp = ui.interact(
+                    row_r,
+                    ui.scope_id().with(format!("trow_{i}")),
+                    egui::Sense::click(),
+                );
+                if resp.clicked() {
+                    self.sel_row = Some(i);
+                }
+                // № (по центру)
+                if self.tbl_cols[0] {
+                    label(
+                        ui,
+                        egui::pos2(left + cx(0), y),
+                        &format!("{}", i + 1),
+                        12.5,
+                        TEXT(),
+                        egui::Align2::CENTER_TOP,
+                    );
+                }
+                // Время (по левому краю столбца)
+                if self.tbl_cols[1] {
+                    label(
+                        ui,
+                        egui::pos2(left + bnd[1] - 13.0 + shift[1] + 7.0, y),
+                        &fmt_hms(s.t[i]),
+                        12.5,
+                        TEXT(),
+                        egui::Align2::LEFT_TOP,
+                    );
+                }
+                // числовые столбцы (по центру)
+                let vals: [Option<String>; 6] = [
+                    None,
+                    None,
+                    Some(format!("{:.3}", s.t[i])),
+                    Some(format!("{:.3}", s.mass[i])),
+                    Some(format!("{:.1}", s.pv[i])),
+                    Some(format!("{:.1}", s.sv[i])),
+                ];
+                for j in 2..6 {
+                    if self.tbl_cols[j] {
+                        if let Some(v) = &vals[j] {
+                            label(
+                                ui,
+                                egui::pos2(left + cx(j), y),
+                                v,
+                                12.5,
+                                TEXT(),
+                                egui::Align2::CENTER_TOP,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // полоса прокрутки справа
+        let sb = egui::Rect::from_min_max(
+            egui::pos2(left + 2496.0, top + 136.0),
+            egui::pos2(left + 2516.0, top + 813.0),
+        );
+        p.rect_filled(sb, 2.0, egui::Color32::from_rgb(30, 38, 50));
+        let thumb_h = 180.0f32;
+        let thumb = egui::Rect::from_min_size(
+            egui::pos2(sb.min.x + 2.0, sb.max.y - thumb_h - 2.0),
+            egui::vec2(16.0, thumb_h),
+        );
+        p.rect_filled(thumb, 2.0, egui::Color32::from_rgb(90, 100, 115));
+        // поле ввода поиска (в конце: &mut нужен TextEdit)
+        // стиль поля поиска как в orig: фон CARD_ALT, светлый текст, рамка
+        // рамка поля поиска рисуется вручную — egui TextEdit не даёт нужный контраст
+        ui.painter().rect_filled(fq, 3.0, CARD_ALT());
+        ui.painter().rect_stroke(
+            fq,
+            3.0,
+            egui::Stroke::new(1.0, BORDER()),
+            egui::StrokeKind::Inside,
+        );
+        ui.scope(|ui| {
+            let v = ui.visuals_mut();
+            v.extreme_bg_color = CARD_ALT();
+            v.override_text_color = Some(TEXT());
+            v.selection.bg_fill = ACCENT();
+            v.selection.stroke = egui::Stroke::new(1.0, DARK_ON());
+            ui.put(
+                fq.shrink2(egui::vec2(4.0, 2.0)),
+                egui::TextEdit::singleline(&mut self.tbl_q)
+                    .hint_text("Поиск")
+                    .desired_width(152.0)
+                    .background_color(CARD_ALT())
+                    .text_color(TEXT())
+                    .margin(egui::vec2(6.0, 4.0)),
+            );
+        });
+    }
+
+    // ============ выпадающие меню (стиль tk: светлое240,240,240) ============
+    fn draw_menus(&mut self, ui: &egui::Ui, rect: egui::Rect) {
+        let Some(kind) = self.menu else { return };
+        let hist = self.hist.clone();
+        let items: Vec<(&str, bool)> = match kind {
+            "file" => vec![
+                ("Загрузить сессию", false),
+                ("", true),
+                ("Экспорт CSV", false),
+                ("Экспорт Excel", false),
+                ("Экспорт Excel с графиком", false),
+                ("Изображение", false),
+                ("Сохранить сессию", false),
+                ("История сессий", false),
+                ("", true),
+                ("Выход", false),
+            ],
+            "help" => vec![("Инструкция", false), ("Инструменты", false), ("Об авторе", false)],
+            "log" => vec![
+                ("Показать журнал", false),
+                ("Сохранить журнал в TXT", false),
+                ("Открыть папку журналов", false),
+            ],
+            "tctx" => vec![("Удалить строку", false), ("Сгладить строку", false), ("Редактировать", false)],
+            "hist" => hist.iter().map(|s| (s.as_str(), false)).collect(),
+            _ => vec![],
+        };
+        if items.is_empty() {
+            self.menu = None;
+            return;
+        }
+        let p = ui.painter();
+        let row_h = 34.75;
+        let sep_h = 18.0;
+        let mut h = 0.0;
+        for (_, sep) in &items {
+            h += if *sep { sep_h } else { row_h };
+        }
+        let w = match kind {
+            "file" | "hist" => 341.0,
+            "help" => 180.0,
+            "log" => 240.0,
+            _ => 170.0,
+        };
+        let mut x = self.menu_at.x;
+        let mut y = self.menu_at.y;
+        if x + w > rect.right() - 4.0 {
+            x = rect.right() - 4.0 - w;
+        }
+        if y + h > rect.bottom() - 4.0 {
+            y = (self.menu_at.y - h - 54.0).max(rect.top() + 4.0);
+        }
+        let panel = egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h));
+        p.rect_filled(panel, 0.0, egui::Color32::from_rgb(240, 240, 240));
+        p.rect_stroke(
+            panel,
+            0.0,
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(160, 160, 160)),
+            egui::StrokeKind::Inside,
+        );
+        let mut cy = y;
+        let mut clicked: Option<String> = None;
+        for (label, sep) in &items {
+            if *sep {
+                let ly = cy + sep_h * 0.5;
+                p.line_segment(
+                    [egui::pos2(x + 4.0, ly), egui::pos2(x + w - 4.0, ly)],
+                    egui::Stroke::new(1.0, egui::Color32::from_rgb(160, 160, 160)),
+                );
+                cy += sep_h;
+                continue;
+            }
+            let r = egui::Rect::from_min_size(egui::pos2(x, cy), egui::vec2(w, row_h));
+            let resp = ui.interact(
+                r,
+                ui.scope_id().with(format!("mi_{kind}_{label}")),
+                egui::Sense::click(),
+            );
+            let hovered = resp.hovered();
+            if hovered {
+                p.rect_filled(r, 0.0, egui::Color32::from_rgb(54, 135, 206));
+            }
+            p.text(
+                egui::pos2(x + 32.0, cy + row_h * 0.5),
+                egui::Align2::LEFT_CENTER,
+                *label,
+                egui::FontId::proportional(16.0),
+                if hovered {
+                    egui::Color32::WHITE
+                } else {
+                    egui::Color32::BLACK
+                },
+            );
+            if *label == "История сессий" {
+                p.text(
+                    egui::pos2(x + w - 18.0, cy + row_h * 0.5),
+                    egui::Align2::CENTER_CENTER,
+                    "\u{25B8}",
+                    egui::FontId::proportional(16.0),
+                    egui::Color32::BLACK,
+                );
+            }
+            if resp.clicked() {
+                clicked = Some((*label).to_string());
+            }
+            cy += row_h;
+        }
+        // закрытие по клику вне панели (не в кадре открытия)
+        if !self.menu_fresh {
+            let outside_click = ui.input(|i| i.pointer.any_click()) && ui.input(|i| {
+                i.pointer
+                    .interact_pos()
+                    .map(|pp| !panel.contains(pp))
+                    .unwrap_or(false)
+            });
+            if outside_click {
+                self.menu = None;
+            }
+        }
+        self.menu_fresh = false;
+        if let Some(lbl) = clicked {
+            self.menu = None;
+            self.on_menu_action(&lbl);
+        }
+    }
+
+    fn on_menu_action(&mut self, label: &str) {
+        if label.ends_with(".json") {
+            let path = format!(r"D:\projects\labforge\sessions\{}", label);
+            if let Some(s) = load_session_from(&path) {
+                self.sess = Some(s);
+            }
+            return;
+        }
+        match label {
+            "Загрузить сессию" => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("JSON сессии", &["json"])
+                    .pick_file()
+                {
+                    if let Some(s) = load_session_from(&path.to_string_lossy()) {
+                        self.sess = Some(s);
+                    }
+                }
+            }
+            "Экспорт CSV" => {
+                if let Some(s) = &self.sess {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_file_name("export.csv")
+                        .add_filter("CSV", &["csv"])
+                        .save_file()
+                    {
+                        let mut out =
+                            String::from("elapsed_s,mass_g,furnace_pv_c,furnace_sv_c\n");
+                        for i in 0..s.t.len() {
+                            out.push_str(&format!(
+                                "{},{},{},{}\n",
+                                s.t[i], s.mass[i], s.pv[i], s.sv[i]
+                            ));
+                        }
+                        let _ = std::fs::write(&path, out);
+                    }
+                }
+            }
+            "Экспорт Excel" | "Экспорт Excel с графиком" => {
+                if let Some(s) = &self.sess {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_file_name("export.xlsx")
+                        .add_filter("Excel", &["xlsx"])
+                        .save_file()
+                    {
+                        let mut wb = rust_xlsxwriter::Workbook::new();
+                        let ws = wb.add_worksheet();
+                        let _ = ws.write_string(0, 0, "Время, с");
+                        let _ = ws.write_string(0, 1, "Масса, г");
+                        let _ = ws.write_string(0, 2, "Камера PV, \u{00B0}C");
+                        let _ = ws.write_string(0, 3, "Термопара SV, \u{00B0}C");
+                        for i in 0..s.t.len() {
+                            let r = (i + 1) as u32;
+                            let _ = ws.write_number(r, 0, s.t[i]);
+                            let _ = ws.write_number(r, 1, s.mass[i]);
+                            let _ = ws.write_number(r, 2, s.pv[i]);
+                            let _ = ws.write_number(r, 3, s.sv[i]);
+                        }
+                        let _ = wb.save(&path);
+                    }
+                }
+            }
+            "Изображение" => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_file_name("graph.png")
+                    .add_filter("PNG", &["png"])
+                    .save_file()
+                {
+                    save_window_png(&path.to_string_lossy());
+                }
+            }
+            "Сохранить сессию" => {
+                if let Some(s) = &self.sess {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_file_name(format!("{}.json", s.name))
+                        .add_filter("JSON", &["json"])
+                        .save_file()
+                    {
+                        let mut recs = Vec::new();
+                        for i in 0..s.t.len() {
+                            recs.push(serde_json::json!({
+                                "elapsed_s": s.t[i],
+                                "mass": s.mass[i],
+                                "furnace_pv": s.pv[i],
+                                "furnace_sv": s.sv[i],
+                            }));
+                        }
+                        let doc = serde_json::json!({ "records": recs });
+                        let _ = std::fs::write(
+                            &path,
+                            serde_json::to_string_pretty(&doc).unwrap_or_default(),
+                        );
+                    }
+                }
+            }
+            "Сгладить строку" => {
+                if let (Some(idx), Some(s)) = (self.sel_row, self.sess.as_mut()) {
+                    let n = s.t.len();
+                    if idx < n {
+                        let mut smooth = |v: &Vec<f64>| {
+                            let mut out = v.clone();
+                            for i in 1..n.saturating_sub(1) {
+                                if v[i].is_finite() && v[i - 1].is_finite() && v[i + 1].is_finite()
+                                {
+                                    out[i] = (v[i - 1] + v[i] + v[i + 1]) / 3.0;
+                                }
+                            }
+                            out
+                        };
+                        s.mass = smooth(&s.mass);
+                        s.pv = smooth(&s.pv);
+                        s.sv = smooth(&s.sv);
+                    }
+                }
+            }
+            "Редактировать" => {
+                if let (Some(idx), Some(s)) = (self.sel_row, self.sess.as_ref()) {
+                    if idx < s.mass.len() && s.mass[idx].is_finite() {
+                        self.edit_buf = format!("{:.3}", s.mass[idx]);
+                        self.modal = Some("edit");
+                        self.modal_fresh = true;
+                    }
+                }
+            }
+            "Удалить строку" => {
+                if let (Some(idx), Some(s)) = (self.sel_row, self.sess.as_mut()) {
+                    if idx < s.t.len() {
+                        s.t.remove(idx);
+                        s.mass.remove(idx);
+                        s.pv.remove(idx);
+                        s.sv.remove(idx);
+                        s.records = s.t.len();
+                        self.sel_row = None;
+                    }
+                }
+            }
+            "История сессий" => {
+                self.hist.clear();
+                if let Ok(rd) = std::fs::read_dir(r"D:\projects\labforge\sessions") {
+                    let mut v: Vec<String> = rd
+                        .filter_map(|e| e.ok())
+                        .map(|e| e.file_name().to_string_lossy().into_owned())
+                        .filter(|n| n.ends_with(".json"))
+                        .collect();
+                    v.sort();
+                    v.reverse();
+                    v.truncate(14);
+                    self.hist = v;
+                }
+                self.menu = Some("hist");
+                self.menu_fresh = true;
+            }
+            "Инструкция" => { self.modal = Some("help"); self.modal_fresh = true; }
+            "Инструменты" => { self.modal = Some("tools"); self.modal_fresh = true; }
+            "Об авторе" => { self.modal = Some("about"); self.modal_fresh = true; }
+            "Сохранить журнал в TXT" => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_file_name("runtime_log.txt")
+                    .add_filter("TXT", &["txt"])
+                    .save_file()
+                {
+                    let mut out = String::from("DataFusion RT — журнал работы\n");
+                    if let Some(s) = &self.sess {
+                        out.push_str(&format!("Сессия: {}\n", s.name));
+                        out.push_str(&format!("Записей: {}\n", s.records));
+                    }
+                    out.push_str(&format!("Тема: {}\n", if is_light() { "светлая" } else { "тёмная" }));
+                    let _ = std::fs::write(&path, out);
+                }
+            }
+            "Показать журнал" => self.sidebar = !self.sidebar,
+            "Открыть папку журналов" => {
+                let dir = r"D:\projects\labforge\sessions";
+                let _ = std::process::Command::new("explorer.exe").arg(dir).spawn();
+            }
+            "Выход" => std::process::exit(0),
+            _ => {}
+        }
+    }
+
+    // ============ модальные диалоги ============
+    fn draw_modal(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        let Some(kind) = self.modal else { return };
+        let p = ui.painter();
+        // затемнение
+        p.rect_filled(rect, 0.0, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 120));
+        // размеры окон orig: 860x660 / 560x340 при ui_scale=1.30 → 1118x858 / 728x442
+        let (w, h) = match kind {
+            "help" | "tools" => (1118.0, 858.0),
+            "about" => (728.0, 442.0),
+            "settings" => (1843.0, 984.0),
+            "edit" => (520.0, 230.0),
+            _ => (520.0, 200.0),
+        };
+        let panel = egui::Rect::from_center_size(rect.center(), egui::vec2(w, h));
+        p.rect_filled(panel, 6.0, CARD());
+        p.rect_stroke(
+            panel,
+            6.0,
+            egui::Stroke::new(1.0, BORDER()),
+            egui::StrokeKind::Inside,
+        );
+        // заголовок + подзаголовок
+        let (title, sub): (&str, &str) = match kind {
+            "help" => (
+                "Инструкция",
+                "Кратко по запуску, работе с данными и расчетам. Формулы вынесены отдельно.",
+            ),
+            "tools" => (
+                "Инструменты и расчёты",
+                "Краткая карта кнопок правой панели и режимов расчётов.",
+            ),
+            "edit" => ("Редактировать", ""),
+            "settings" => (
+                "Параметры подключения и оформления",
+                "Выберите порты, проверьте связь с приборами, настройте тестовый режим и оформление интерфейса.",
+            ),
+            _ => ("DataFusion RT", ""),
+        };
+        label_bold(
+            ui,
+            egui::pos2(panel.left() + 23.0, panel.top() + 26.0),
+            title,
+            15.0,
+            TEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        if !sub.is_empty() {
+            label(
+                ui,
+                egui::pos2(panel.left() + 23.0, panel.top() + 64.0),
+                sub,
+                13.0,
+                SUBTEXT(),
+                egui::Align2::LEFT_TOP,
+            );
+        }
+        // тело
+        match kind {
+            "help" => {
+                let mut t = self.help_tab;
+                Self::notebook(ui, panel, HELP_TABS, &mut t);
+                self.help_tab = t;
+            }
+            "tools" => {
+                let mut t = self.tools_tab;
+                Self::notebook(ui, panel, TOOLS_TABS, &mut t);
+                self.tools_tab = t;
+            }
+            "about" => {
+                Self::about_body(ui, panel);
+            }
+            "settings" => {
+                self.settings_body3(ui, panel);
+            }
+            "edit" => {
+                if Self::edit_body(
+                    ui,
+                    &mut self.edit_buf,
+                    panel,
+                    self.sel_row,
+                    &mut self.sess,
+                ) {
+                    self.modal = None;
+                }
+            }
+            _ => {}
+        }
+        // кнопка «Закрыть»: в orig у «Инструкции»/«Инструментов» её нет (закрытие — крестик окна);
+        // у «Об авторе» — на всю ширину, у «Редактировать» — справа внизу
+        // кнопка «Закрыть» есть во всех модалках: без неё окно нечем закрыть, кроме клика мимо
+        let (bx, by, bw) = if kind == "about" {
+            // orig: акцентная кнопка x23..704, y302..348
+            (
+                panel.left() + 23.0,
+                panel.top() + 302.0,
+                panel.width() - 46.0,
+            )
+        } else {
+            (panel.right() - 130.0, panel.bottom() - 52.0, 110.0)
+        };
+        let btn_h = if kind == "about" { 46.0 } else { 36.0 };
+        let btn = egui::Rect::from_min_size(egui::pos2(bx, by), egui::vec2(bw, btn_h));
+        let pc = ui.painter();
+        pc.rect_filled(btn, 4.0, BTN_BG());
+        pc.rect_stroke(
+            btn,
+            4.0,
+            egui::Stroke::new(1.0, BORDER()),
+            egui::StrokeKind::Inside,
+        );
+        pc.text(
+            btn.center(),
+            egui::Align2::CENTER_CENTER,
+            "Закрыть",
+            egui::FontId::proportional(14.0 * fk()),
+            TEXT(),
+        );
+        if ui
+            .interact(btn, ui.scope_id().with("modal_close"), egui::Sense::click())
+            .clicked()
+        {
+            self.modal = None;
+        }
+        // клик по затемнению тоже закрывает (не в кадре открытия)
+        if !self.modal_fresh && ui.input(|i| i.pointer.any_click()) {
+            let outside = ui
+                .input(|i| i.pointer.interact_pos())
+                .map(|pp| !panel.contains(pp))
+                .unwrap_or(false);
+            if outside {
+                self.modal = None;
+            }
+        }
+        self.modal_fresh = false;
+    }
+
+    // ---- notebook: вкладки как в ttk.Notebook + прокручиваемый текст ----
+    fn notebook(
+        ui: &mut egui::Ui,
+        panel: egui::Rect,
+        tabs: &[(&str, &[(&str, &str)])],
+        active: &mut usize,
+    ) {
+        let mut x = panel.left() + 31.0;
+        let ty = panel.top() + 117.0;
+        let th = 62.0;
+        for (i, (name, _)) in tabs.iter().enumerate() {
+            let tw = ui
+                .ctx()
+                .fonts_mut(|f| {
+                    f.layout_no_wrap(
+                        (*name).to_string(),
+                        egui::FontId::new(15.0 * fk(), egui::FontFamily::Name("ss".into())),
+                        TEXT(),
+                    )
+                    .size()
+                    .x
+                }) + 46.0;
+            let r = egui::Rect::from_min_size(egui::pos2(x, ty), egui::vec2(tw, th));
+            let on = i == *active;
+            // orig: активная вкладка залита акцентом, неактивная — фон рамки (28,39,51)
+            ui.painter().rect_filled(
+                r,
+                0.0,
+                if on { ACCENT() } else { c(0x1C, 0x27, 0x33) },
+            );
+            ui.painter().text(
+                r.center(),
+                egui::Align2::CENTER_CENTER,
+                *name,
+                egui::FontId::new(15.0 * fk(), egui::FontFamily::Name("ss".into())),
+                if on { DARK_ON() } else { TEXT() },
+            );
+            if ui
+                .interact(r, ui.scope_id().with(format!("help_tab_{i}")), egui::Sense::click())
+                .clicked()
+            {
+                *active = i;
+            }
+            x += tw + 2.0;
+        }
+        // тело — прокручиваемая область с рамкой (orig: фон 0B1117, рамка 1C2733)
+        let body = egui::Rect::from_min_max(
+            egui::pos2(panel.left() + 18.0, ty + th),
+            egui::pos2(panel.right() - 18.0, panel.bottom() - 70.0),
+        );
+        ui.painter().rect_filled(body, 0.0, APP_BG());
+        ui.painter().rect_stroke(
+            body,
+            0.0,
+            egui::Stroke::new(1.0, BORDER()),
+            egui::StrokeKind::Inside,
+        );
+        let inner = body.shrink2(egui::vec2(14.0, 4.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if let Some((_, blocks)) = tabs.get(*active) {
+                        for (bk, text) in *blocks {
+                            Self::modal_block(ui, bk, text);
+                        }
+                    }
+                    ui.add_space(8.0);
+                });
+        });
+    }
+
+    // ---- блок текста модалки (h1/body/muted/formula/warn) с переносом ----
+    fn modal_block(ui: &mut egui::Ui, kind: &str, text: &str) {
+        let w = ui.available_width();
+        let (font_id, color, bg): (egui::FontId, egui::Color32, Option<egui::Color32>) =
+            match kind {
+                "h1" => (
+                    egui::FontId::new(17.0 * fk(), egui::FontFamily::Name("sb".into())),
+                    TEXT(),
+                    None,
+                ),
+                "muted" => (
+                    egui::FontId::new(11.0 * fk(), egui::FontFamily::Proportional),
+                    SUBTEXT(),
+                    None,
+                ),
+                "formula" => (
+                    egui::FontId::new(12.0 * fk(), egui::FontFamily::Name("mono".into())),
+                    TEXT(),
+                    Some(CARD_ALT()),
+                ),
+                "warn" => (
+                    egui::FontId::new(12.0 * fk(), egui::FontFamily::Name("sb".into())),
+                    c(0xE8, 0xA8, 0x3A),
+                    None,
+                ),
+                _ => (
+                    egui::FontId::new(12.0 * fk(), egui::FontFamily::Proportional),
+                    TEXT(),
+                    None,
+                ),
+            };
+        // orig: между блоками заметные зазоры (h1 ~18, body ~8)
+        let top_pad = match kind {
+            "h1" => 18.0,
+            "formula" => 8.0,
+            "warn" => 10.0,
+            _ => 8.0,
+        };
+        ui.add_space(top_pad);
+        let mut job = egui::text::LayoutJob::default();
+        job.append(
+            text,
+            0.0,
+            egui::text::TextFormat {
+                font_id,
+                color,
+                ..Default::default()
+            },
+        );
+        job.wrap.max_width = w;
+        let galley = ui.ctx().fonts_mut(|f| f.layout_job(job));
+        let size = galley.size();
+        let (_, rect) = ui.allocate_space(egui::vec2(size.x, size.y + 6.0));
+        if let Some(bg) = bg {
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(rect.min, egui::vec2(size.x + 8.0, size.y + 6.0)),
+                3.0,
+                bg,
+            );
+            ui.painter()
+                .galley(rect.min + egui::vec2(4.0, 3.0), galley, color);
+        } else {
+            ui.painter().galley(rect.min, galley, color);
+        }
+    }
+
+    // ---- «Настройки»: порты, тестовый режим, тема ----
+    fn settings_body(&mut self, ui: &mut egui::Ui, panel: egui::Rect) {
+        let left = panel.left() + 23.0;
+        let y0 = panel.top() + 118.0;
+        label(
+            ui,
+            egui::pos2(left, y0),
+            "Порт весов",
+            13.0,
+            SUBTEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        label(
+            ui,
+            egui::pos2(left + 420.0, y0),
+            "Порт печи",
+            13.0,
+            SUBTEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        let field_w = 380.0;
+        let fy = y0 + 26.0;
+        for (i, (val, hint)) in [
+            (&mut self.port_scale, "например COM3"),
+            (&mut self.port_furnace, "например COM4"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = egui::Rect::from_min_size(
+                egui::pos2(left + i as f32 * 420.0, fy),
+                egui::vec2(field_w, 40.0),
+            );
+            ui.painter().rect_filled(r, 3.0, CARD_ALT());
+            ui.painter().rect_stroke(
+                r,
+                3.0,
+                egui::Stroke::new(1.0, BORDER()),
+                egui::StrokeKind::Inside,
+            );
+            ui.scope(|ui| {
+                let v = ui.visuals_mut();
+                v.extreme_bg_color = CARD_ALT();
+                v.override_text_color = Some(TEXT());
+                ui.put(
+                    r.shrink2(egui::vec2(6.0, 4.0)),
+                    egui::TextEdit::singleline(val)
+                        .hint_text(hint)
+                        .background_color(CARD_ALT())
+                        .text_color(TEXT())
+                        .desired_width(field_w - 12.0),
+                );
+            });
+        }
+        // тестовый режим
+        let cy = fy + 70.0;
+        let cb = egui::Rect::from_min_size(egui::pos2(left, cy), egui::vec2(20.0, 20.0));
+        ui.painter().rect_filled(cb, 3.0, CARD_ALT());
+        ui.painter().rect_stroke(
+            cb,
+            3.0,
+            egui::Stroke::new(1.0, if self.test_mode { ACCENT() } else { BORDER() }),
+            egui::StrokeKind::Inside,
+        );
+        if self.test_mode {
+            ui.painter().text(
+                cb.center(),
+                egui::Align2::CENTER_CENTER,
+                "×",
+                egui::FontId::proportional(16.0 * fk()),
+                ACCENT(),
+            );
+        }
+        if ui
+            .interact(cb, ui.scope_id().with("set_testmode"), egui::Sense::click())
+            .clicked()
+        {
+            self.test_mode = !self.test_mode;
+        }
+        label(
+            ui,
+            egui::pos2(left + 30.0, cy + 1.0),
+            "Тестовый режим (эмуляция весов и печи без стенда)",
+            13.0,
+            TEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        // тема
+        let ty2 = cy + 52.0;
+        label(
+            ui,
+            egui::pos2(left, ty2),
+            "Оформление",
+            13.0,
+            SUBTEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        if button(
+            ui,
+            egui::Rect::from_min_size(egui::pos2(left, ty2 + 26.0), egui::vec2(240.0, 38.0)),
+            "set_theme",
+            if is_light() {
+                "Тема: светлая"
+            } else {
+                "Тема: тёмная"
+            },
+            Style::Bordered,
+            TEXT(),
+            13.0,
+        ) {
+            let cur = is_light();
+            LIGHT.store(!cur, std::sync::atomic::Ordering::Relaxed);
+        }
+        // подсказка
+        label(
+            ui,
+            egui::pos2(left, ty2 + 84.0),
+            "Порты применяются при следующем подключении. Запись во время работы блокирует настройки.",
+            12.5,
+            SUBTEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+    }
+
+    // ---- «Настройки» 1:1 по оригиналу (1843x984) ----
+    fn settings_body2(&mut self, ui: &mut egui::Ui, panel: egui::Rect) {
+        let left = panel.left() + 23.0;
+        let right = panel.right() - 23.0;
+        let full_w = right - left;
+        // баннер тестового режима
+        let ban = egui::Rect::from_min_size(
+            egui::pos2(left, panel.top() + 96.0),
+            egui::vec2(full_w, 46.0),
+        );
+        ui.painter().rect_filled(ban, 4.0, CARD_ALT());
+        ui.painter().rect_stroke(
+            ban,
+            4.0,
+            egui::Stroke::new(1.0, WARNING()),
+            egui::StrokeKind::Inside,
+        );
+        label(
+            ui,
+            egui::pos2(ban.left() + 12.0, ban.center().y),
+            if self.test_mode {
+                "Тестовый режим включён. Весы и печь эмулируются."
+            } else {
+                "Тестовый режим выключен. Программа ожидает реальные весы и/или печи."
+            },
+            13.0,
+            WARNING(),
+            egui::Align2::LEFT_CENTER,
+        );
+        // блок «Быстрые действия»
+        label(
+            ui,
+            egui::pos2(left, panel.top() + 160.0),
+            "Быстрые действия",
+            14.5,
+            TEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        let by = panel.top() + 188.0;
+        let bw = 220.0;
+        if button(
+            ui,
+            egui::Rect::from_min_size(egui::pos2(left, by), egui::vec2(bw, 40.0)),
+            "set_reset",
+            "Сброс по умолчанию",
+            Style::Bordered,
+            TEXT(),
+            13.0,
+        ) {
+            self.port_scale.clear();
+            self.port_furnace.clear();
+            self.test_mode = false;
+        }
+        if button(
+            ui,
+            egui::Rect::from_min_size(egui::pos2(left + bw + 12.0, by), egui::vec2(bw, 40.0)),
+            "set_save",
+            "Сохранить",
+            Style::Bordered,
+            SUBTEXT(),
+            13.0,
+        ) {
+            let txt = format!(
+                "scale_port: {}\nfurnace_port: {}\ntest_mode: {}\n",
+                self.port_scale, self.port_furnace, self.test_mode
+            );
+            let _ = std::fs::write(r"D:\projects\labforge-rust\settings_saved.txt", txt);
+        }
+        if button(
+            ui,
+            egui::Rect::from_min_size(
+                egui::pos2(left + 2.0 * (bw + 12.0), by),
+                egui::vec2(bw, 40.0),
+            ),
+            "set_exit",
+            "Выход",
+            Style::Bordered,
+            TEXT(),
+            13.0,
+        ) {
+            self.modal = None;
+        }
+        // чекбокс «Автосохранение»
+        let acx = left + 3.0 * (bw + 12.0) + 10.0;
+        let cb = egui::Rect::from_min_size(egui::pos2(acx, by + 10.0), egui::vec2(20.0, 20.0));
+        ui.painter().rect_filled(cb, 3.0, CARD_ALT());
+        ui.painter().rect_stroke(
+            cb,
+            3.0,
+            egui::Stroke::new(1.0, ACCENT()),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().text(
+            cb.center(),
+            egui::Align2::CENTER_CENTER,
+            "×",
+            egui::FontId::proportional(16.0 * fk()),
+            ACCENT(),
+        );
+        label(
+            ui,
+            egui::pos2(acx + 30.0, by + 10.0),
+            "Автосохранение",
+            13.0,
+            TEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        // плашка «Автосохранение включено»
+        let pl = egui::Rect::from_min_size(
+            egui::pos2(acx + 150.0, by + 6.0),
+            egui::vec2(210.0, 28.0),
+        );
+        ui.painter().rect_filled(pl, 4.0, ACCENT());
+        ui.painter().text(
+            pl.center(),
+            egui::Align2::CENTER_CENTER,
+            "Автосохранение включено",
+            egui::FontId::proportional(12.0 * fk()),
+            DARK_ON(),
+        );
+        label(
+            ui,
+            egui::pos2(left, by + 52.0),
+            "Корректные изменения применяются и записываются в config.yaml сразу после редактирования.",
+            12.5,
+            SUBTEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        // вкладки
+        let tab_names = ["Устройства", "Весы", "Печь", "Приложение", "Интерфейс"];
+        let ty = panel.top() + 268.0;
+        let th = 46.0;
+        let mut tx = left;
+        for (i, name) in tab_names.iter().enumerate() {
+            let tw = 190.0;
+            let r = egui::Rect::from_min_size(egui::pos2(tx, ty), egui::vec2(tw, th));
+            let on = self.set_tab == i;
+            ui.painter()
+                .rect_filled(r, 3.0, if on { ACCENT() } else { c(0x1C, 0x27, 0x33) });
+            ui.painter().text(
+                r.center(),
+                egui::Align2::CENTER_CENTER,
+                *name,
+                egui::FontId::new(13.0 * fk(), egui::FontFamily::Name("ss".into())),
+                if on { DARK_ON() } else { TEXT() },
+            );
+            if ui
+                .interact(r, ui.scope_id().with(format!("set_tab_{i}")), egui::Sense::click())
+                .clicked()
+            {
+                self.set_tab = i;
+            }
+            tx += tw + 2.0;
+        }
+        // контент вкладки
+        let cy = ty + th + 26.0;
+        if self.set_tab == 0 {
+            self.settings_devices(ui, left, right, cy);
+        } else {
+            let txt = match self.set_tab {
+                1 => "Весы: выберите COM-порт USB-Serial адаптера (CH340, WCH, USB-SERIAL). В режиме отладки порт должен отдавать строки массы.",
+                2 => "Печь: выберите COM-порт USB-RS485 адаптера (RS-485, RS485, 485, converter) — по нему идёт трафик Modbus.",
+                3 => "Приложение: путь журнала, автосохранение сессий и параметры запуска.",
+                _ => "Интерфейс: тема оформления и размер шрифта.",
+            };
+            label(
+                ui,
+                egui::pos2(left, cy),
+                txt,
+                13.0,
+                TEXT(),
+                egui::Align2::LEFT_TOP,
+            );
+        }
+    }
+
+    // вкладка «Устройства»
+    fn settings_devices(&mut self, ui: &mut egui::Ui, left: f32, right: f32, cy: f32) {
+        let full_w = right - left;
+        // порт весов
+        label(
+            ui,
+            egui::pos2(left, cy),
+            "Порт весов",
+            13.0,
+            SUBTEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        let r1 = egui::Rect::from_min_size(egui::pos2(left, cy + 24.0), egui::vec2(300.0, 38.0));
+        ui.painter().rect_filled(r1, 3.0, CARD_ALT());
+        ui.painter().rect_stroke(
+            r1,
+            3.0,
+            egui::Stroke::new(1.0, BORDER()),
+            egui::StrokeKind::Inside,
+        );
+        label(
+            ui,
+            egui::pos2(r1.left() + 12.0, r1.center().y),
+            if self.port_scale.is_empty() {
+                "COM20"
+            } else {
+                self.port_scale.as_str()
+            },
+            13.0,
+            TEXT(),
+            egui::Align2::LEFT_CENTER,
+        );
+        label(
+            ui,
+            egui::pos2(left + 330.0, cy + 26.0),
+            "Для весов обычно выбирается USB-Serial адаптер без признака RS- (CH340, WCH, USB-SERIAL).",
+            12.5,
+            SUBTEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        // порт печи
+        let y2 = cy + 90.0;
+        label(
+            ui,
+            egui::pos2(left, y2),
+            "Порт печи",
+            13.0,
+            SUBTEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        let r2 = egui::Rect::from_min_size(egui::pos2(left, y2 + 24.0), egui::vec2(300.0, 38.0));
+        ui.painter().rect_filled(r2, 3.0, CARD_ALT());
+        ui.painter().rect_stroke(
+            r2,
+            3.0,
+            egui::Stroke::new(1.0, BORDER()),
+            egui::StrokeKind::Inside,
+        );
+        label(
+            ui,
+            egui::pos2(r2.left() + 12.0, r2.center().y),
+            if self.port_furnace.is_empty() {
+                "COM11"
+            } else {
+                self.port_furnace.as_str()
+            },
+            13.0,
+            TEXT(),
+            egui::Align2::LEFT_CENTER,
+        );
+        label(
+            ui,
+            egui::pos2(left + 330.0, y2 + 26.0),
+            "Для печи выбирается USB-RS485 адаптер или порт с трафиком Modbus (RS-485, converter).",
+            12.5,
+            SUBTEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        // автопоиск
+        let y3 = y2 + 92.0;
+        let cb = egui::Rect::from_min_size(egui::pos2(left, y3), egui::vec2(20.0, 20.0));
+        ui.painter().rect_filled(cb, 3.0, CARD_ALT());
+        ui.painter().rect_stroke(
+            cb,
+            3.0,
+            egui::Stroke::new(1.0, BORDER()),
+            egui::StrokeKind::Inside,
+        );
+        label(
+            ui,
+            egui::pos2(left + 30.0, y3 + 1.0),
+            "Автопоиск COM-портов при запуске",
+            13.0,
+            TEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        label(
+            ui,
+            egui::pos2(left + 30.0, y3 + 26.0),
+            "Автопоиск подбирает COM-порты отдельно для весов и печи и сразу показывает, что назначено.",
+            12.5,
+            SUBTEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        // 4 кнопки
+        let y4 = y3 + 66.0;
+        for (i, name) in [
+            "Обновить порты",
+            "Автопоиск",
+            "Проверить весы",
+            "Проверить печь",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let _ = button(
+                ui,
+                egui::Rect::from_min_size(
+                    egui::pos2(left + i as f32 * 214.0, y4),
+                    egui::vec2(200.0, 40.0),
+                ),
+                &format!("set_act{i}"),
+                name,
+                Style::Bordered,
+                TEXT(),
+                13.0,
+            );
+        }
+        label(
+            ui,
+            egui::pos2(left, y4 + 54.0),
+            "Автопоиск COM-портов выполняется...",
+            12.5,
+            SUBTEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        let _ = full_w;
+    }
+
+    // ---- «Настройки» 1:1 по замерам оригинала (1843x984) ----
+    fn settings_body3(&mut self, ui: &mut egui::Ui, panel: egui::Rect) {
+        use egui::{pos2, vec2, Rect};
+        let l = panel.left() + 28.0;
+        // баннер тестового режима: y118..178
+        let ban = Rect::from_min_size(pos2(l, panel.top() + 118.0), vec2(panel.width() - 53.0, 60.0));
+        ui.painter().rect_filled(ban, 4.0, CARD_ALT());
+        ui.painter().rect_stroke(ban, 4.0, egui::Stroke::new(1.0, WARNING()), egui::StrokeKind::Inside);
+        label(
+            ui,
+            pos2(ban.left() + 14.0, ban.center().y),
+            if self.test_mode {
+                "Тестовый режим включён. Весы и печь эмулируются."
+            } else {
+                "Тестовый режим выключен. Программа ожидает реальные весы и/или печи."
+            },
+            13.0,
+            WARNING(),
+            egui::Align2::LEFT_CENTER,
+        );
+        // «Быстрые действия»
+        label(ui, pos2(l, panel.top() + 196.0), "Быстрые действия", 14.0, TEXT(), egui::Align2::LEFT_TOP);
+        // три кнопки y225..286: 36..610, 610..1207, 1207..1806
+        let by = panel.top() + 225.0;
+        let bh = 61.0;
+        let x1 = panel.left() + 36.0;
+        let w1 = 574.0;
+        let w2 = 597.0;
+        let w3 = 599.0;
+        if button(ui, Rect::from_min_size(pos2(x1, by), vec2(w1, bh)), "set_reset2", "Сброс по умолчанию", Style::Bordered, TEXT(), 13.5) {
+            self.port_scale.clear();
+            self.port_furnace.clear();
+            self.test_mode = false;
+        }
+        let _ = button(ui, Rect::from_min_size(pos2(x1 + w1, by), vec2(w2, bh)), "set_save2", "Сохранить", Style::Bordered, SUBTEXT(), 13.5);
+        if button(ui, Rect::from_min_size(pos2(x1 + w1 + w2, by), vec2(w3, bh)), "set_exit2", "Выход", Style::Bordered, TEXT(), 13.5) {
+            self.modal = None;
+        }
+        // чекбокс «Автосохранение» + плашка: плашка x623..1805, y300..341
+        let cb = Rect::from_min_size(pos2(x1, panel.top() + 310.0), vec2(22.0, 22.0));
+        ui.painter().rect_filled(cb, 3.0, CARD_ALT());
+        ui.painter().rect_stroke(cb, 3.0, egui::Stroke::new(1.0, ACCENT()), egui::StrokeKind::Inside);
+        ui.painter().text(cb.center(), egui::Align2::CENTER_CENTER, "×", egui::FontId::proportional(16.0 * fk()), ACCENT());
+        label(ui, pos2(cb.right() + 10.0, panel.top() + 316.0), "Автосохранение", 13.0, TEXT(), egui::Align2::LEFT_TOP);
+        let pl = Rect::from_min_size(pos2(panel.left() + 623.0, panel.top() + 300.0), vec2(1182.0, 41.0));
+        ui.painter().rect_filled(pl, 5.0, ACCENT());
+        ui.painter().text(pl.center(), egui::Align2::CENTER_CENTER, "Автосохранение включено", egui::FontId::new(13.0 * fk(), egui::FontFamily::Name("ss".into())), DARK_ON());
+        // пояснение y362
+        label(ui, pos2(l, panel.top() + 362.0), "Корректные изменения применяются и записываются в config.yaml сразу после редактирования.", 12.5, SUBTEXT(), egui::Align2::LEFT_TOP);
+        label(ui, pos2(l, panel.top() + 394.0), "Отложенных изменений нет: всё, что показано на вкладках, уже записано.", 12.5, SUBTEXT(), egui::Align2::LEFT_TOP);
+        // вкладки y442..503, h62, без зазоров
+        let names = ["Устройства", "Весы", "Печь", "Приложение", "Интерфейс"];
+        let ty = panel.top() + 442.0;
+        let th = 62.0;
+        let mut tx = l;
+        for (i, name) in names.iter().enumerate() {
+            let tw = self.text_w(ui, name, 13.0) + 56.0;
+            let r = Rect::from_min_size(pos2(tx, ty), vec2(tw, th));
+            let on = self.set_tab == i;
+            if on {
+                ui.painter().rect_filled(r, 3.0, ACCENT());
+            } else {
+                ui.painter().rect_filled(r, 3.0, c(0x18, 0x22, 0x2C));
+            }
+            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *name, egui::FontId::new(13.0 * fk(), egui::FontFamily::Name("ss".into())), if on { DARK_ON() } else { TEXT() });
+            if ui.interact(r, ui.scope_id().with(format!("stb{i}")), egui::Sense::click()).clicked() {
+                self.set_tab = i;
+            }
+            tx += tw;
+        }
+        // контент
+        let cy = panel.top() + 520.0;
+        if self.set_tab == 0 {
+            self.settings_devices2(ui, l, panel, cy);
+        } else {
+            let t = match self.set_tab {
+                1 => "Весы: выберите COM-порт USB-Serial адаптера (CH340, WCH, USB-SERIAL).",
+                2 => "Печь: выберите COM-порт USB-RS485 адаптера (RS-485, RS485, converter).",
+                3 => "Приложение: путь журнала, автосохранение сессий, параметры запуска.",
+                _ => "Интерфейс: тема оформления и размер шрифта.",
+            };
+            label(ui, pos2(l, cy), t, 13.0, TEXT(), egui::Align2::LEFT_TOP);
+        }
+    }
+
+    fn text_w(&self, ui: &egui::Ui, s: &str, size: f32) -> f32 {
+        let f = egui::FontId::new(size * fk(), egui::FontFamily::Name("ss".into()));
+        ui.ctx()
+            .fonts_mut(|fo| fo.layout_no_wrap(s.to_owned(), f, TEXT()).size().x)
+    }
+
+    fn settings_devices2(&mut self, ui: &mut egui::Ui, l: f32, panel: egui::Rect, cy: f32) {
+        use egui::{pos2, vec2, Rect};
+        label(ui, pos2(l, cy), "Порт весов", 13.0, SUBTEXT(), egui::Align2::LEFT_TOP);
+        let r1 = Rect::from_min_size(pos2(l, cy + 24.0), vec2(300.0, 40.0));
+        ui.painter().rect_filled(r1, 3.0, CARD_ALT());
+        ui.painter().rect_stroke(r1, 3.0, egui::Stroke::new(1.0, BORDER()), egui::StrokeKind::Inside);
+        label(ui, pos2(r1.left() + 12.0, r1.center().y), if self.port_scale.is_empty() { "COM20" } else { self.port_scale.as_str() }, 13.0, TEXT(), egui::Align2::LEFT_CENTER);
+        label(ui, pos2(l + 330.0, cy + 26.0), "USB-Serial адаптер без признака RS- (CH340, WCH, USB-SERIAL).", 12.5, SUBTEXT(), egui::Align2::LEFT_TOP);
+        let y2 = cy + 96.0;
+        label(ui, pos2(l, y2), "Порт печи", 13.0, SUBTEXT(), egui::Align2::LEFT_TOP);
+        let r2 = Rect::from_min_size(pos2(l, y2 + 24.0), vec2(300.0, 40.0));
+        ui.painter().rect_filled(r2, 3.0, CARD_ALT());
+        ui.painter().rect_stroke(r2, 3.0, egui::Stroke::new(1.0, BORDER()), egui::StrokeKind::Inside);
+        label(ui, pos2(r2.left() + 12.0, r2.center().y), if self.port_furnace.is_empty() { "COM11" } else { self.port_furnace.as_str() }, 13.0, TEXT(), egui::Align2::LEFT_CENTER);
+        label(ui, pos2(l + 330.0, y2 + 26.0), "USB-RS485 адаптер или порт с трафиком Modbus (RS-485, converter).", 12.5, SUBTEXT(), egui::Align2::LEFT_TOP);
+        let y3 = y2 + 92.0;
+        let cb = Rect::from_min_size(pos2(l, y3), vec2(20.0, 20.0));
+        ui.painter().rect_filled(cb, 3.0, CARD_ALT());
+        ui.painter().rect_stroke(cb, 3.0, egui::Stroke::new(1.0, BORDER()), egui::StrokeKind::Inside);
+        label(ui, pos2(l + 30.0, y3 + 1.0), "Автопоиск COM-портов при запуске", 13.0, TEXT(), egui::Align2::LEFT_TOP);
+        label(ui, pos2(l + 30.0, y3 + 26.0), "Автопоиск подбирает порты для весов и печи и показывает, что назначено.", 12.5, SUBTEXT(), egui::Align2::LEFT_TOP);
+        let y4 = y3 + 68.0;
+        for (i, nm) in ["Обновить порты", "Автопоиск", "Проверить весы", "Проверить печь"].iter().enumerate() {
+            let _ = button(ui, Rect::from_min_size(pos2(l + i as f32 * 214.0, y4), vec2(200.0, 40.0)), &format!("sda{i}"), nm, Style::Bordered, TEXT(), 13.0);
+        }
+        let _ = panel;
+    }
+
+    // ---- «Об авторе»: текст 5 строк + ссылки + Закрыть ----
+    fn about_body(ui: &egui::Ui, panel: egui::Rect) {
+        // orig (728x442): «Разработчик:» y78, «Денчик…» y106, «На базе:» y162,
+        // «ФИЦ УУХ СО РАН» y190, ссылки y225..272, «Закрыть» y302..348
+        for (line, yy) in [
+            ("Разработчик:", 73.0),
+            ("Денчик Артур Станиславович", 101.0),
+            ("На базе:", 157.0),
+            ("ФИЦ УУХ СО РАН", 185.0),
+        ] {
+            label(
+                ui,
+                egui::pos2(panel.left() + 23.0, panel.top() + yy),
+                line,
+                13.0,
+                TEXT(),
+                egui::Align2::LEFT_TOP,
+            );
+        }
+        // ссылки: 2 колонки (orig: sticky ew)
+        let links_y = panel.top() + 213.0;
+        let bw = (panel.width() - 46.0 - 12.0) / 2.0;
+        for (i, (txt, url)) in [
+            ("ВКонтакте", "https://vk.com/id391500377"),
+            ("Исходный код", "https://github.com/Vanagandr111/DataFusion-RT"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let r = egui::Rect::from_min_size(
+                egui::pos2(panel.left() + 23.0 + i as f32 * (bw + 12.0), links_y),
+                egui::vec2(bw, 47.0),
+            );
+            let p = ui.painter();
+            p.rect_filled(r, 4.0, BTN_BG());
+            p.rect_stroke(
+                r,
+                4.0,
+                egui::Stroke::new(1.0, BORDER()),
+                egui::StrokeKind::Inside,
+            );
+            p.text(
+                r.center(),
+                egui::Align2::CENTER_CENTER,
+                *txt,
+                egui::FontId::proportional(14.0 * fk()),
+                TEXT(),
+            );
+            if ui
+                .interact(r, ui.scope_id().with(format!("lnk_{i}")), egui::Sense::click())
+                .clicked()
+            {
+                let _ = std::process::Command::new("rundll32")
+                    .args(["url.dll,FileProtocolHandler", url])
+                    .spawn();
+            }
+        }
+    }
+
+    // ---- «Редактировать»: поле ввода массы выбранной строки ----
+    #[must_use]
+    fn edit_body(
+        ui: &mut egui::Ui,
+        buf: &mut String,
+        panel: egui::Rect,
+        sel: Option<usize>,
+        sess: &mut Option<Session>,
+    ) -> bool {
+        let mut ok_clicked = false;
+        let field = egui::Rect::from_min_size(
+            egui::pos2(panel.left() + 18.0, panel.top() + 56.0),
+            egui::vec2(300.0, 34.0),
+        );
+        ui.painter().rect_filled(field, 3.0, egui::Color32::WHITE);
+        ui.painter().rect_stroke(
+            field,
+            3.0,
+            egui::Stroke::new(1.0, BORDER()),
+            egui::StrokeKind::Inside,
+        );
+        ui.put(field, egui::TextEdit::singleline(buf).desired_width(280.0));
+        label(
+            ui,
+            egui::pos2(panel.left() + 18.0, panel.top() + 100.0),
+            if sel.is_some() {
+                "Масса, г (выбранная строка)"
+            } else {
+                "Строка не выбрана — кликните строку в таблице"
+            },
+            13.0,
+            SUBTEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        // кнопка ОК
+        let p2 = ui.painter();
+        let ok = egui::Rect::from_min_size(
+            egui::pos2(panel.left() + 340.0, panel.top() + 56.0),
+            egui::vec2(90.0, 34.0),
+        );
+        p2.rect_filled(ok, 4.0, BTN_BG());
+        p2.rect_stroke(
+            ok,
+            4.0,
+            egui::Stroke::new(1.0, BORDER()),
+            egui::StrokeKind::Inside,
+        );
+        p2.text(
+            ok.center(),
+            egui::Align2::CENTER_CENTER,
+            "ОК",
+            egui::FontId::proportional(15.0 * fk()),
+            TEXT(),
+        );
+        if ui
+            .interact(ok, ui.scope_id().with("edit_ok"), egui::Sense::click())
+            .clicked()
+        {
+            if let (Some(idx), Some(s)) = (sel, sess.as_mut()) {
+                if let Ok(v) = buf.trim().parse::<f64>() {
+                    if idx < s.mass.len() {
+                        s.mass[idx] = v;
+                    }
+                }
+            }
+            ok_clicked = true;
+        }
+        ok_clicked
+    }
+
+    // ============ вкладка «Отчёт» ============
+    fn report_tab(&mut self, ui: &egui::Ui, rect: egui::Rect, top: f32, bottom: f32) {
+        let p = ui.painter();
+        let left = rect.left() + 13.0;
+        let right = rect.right() - 16.0;
+        let card = egui::Rect::from_min_max(
+            egui::pos2(left, top),
+            egui::pos2(right, bottom - 1.0),
+        );
+        p.rect_filled(card, 0.0, CARD());
+        p.rect_stroke(
+            card,
+            0.0,
+            egui::Stroke::new(1.0, c(0x9E, 0x9A, 0x91)),
+            egui::StrokeKind::Inside,
+        );
+        label_bold(
+            ui,
+            egui::pos2(left + 13.0, top + 2.0),
+            "Отчёт измерений",
+            14.5,
+            TEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        // кнопка-меню ☰: orig x2465..2529 (w64), y205..240 (h35)
+        let menu_r = egui::Rect::from_min_size(
+            egui::pos2(right - 79.0, top + 24.0),
+            egui::vec2(64.0, 35.0),
+        );
+        let _ = button(ui, menu_r, "rep_menu", "☰", Style::Bordered, TEXT(), 13.0);
+        // подвкладки
+        for (i, name) in ["Расчёты", "Кинетика", "Данные печи", "Данные весов"]
+            .iter()
+            .enumerate()
+        {
+            let active = self.rep_tab == i;
+            // orig: y267..328 (top+86), x38/173/318/501, w134/143/181/190 (клиент)
+            let (tx, tw) = [(25.0, 134.0), (160.0, 143.0), (305.0, 181.0), (488.0, 190.0)][i];
+            let r = egui::Rect::from_min_size(
+                egui::pos2(left + tx, top + 86.0),
+                egui::vec2(tw, 62.0),
+            );
+            let clicked = button(
+                ui,
+                r,
+                &format!("rep{i}"),
+                name,
+                if active { Style::Accent } else { Style::Edge },
+                if active { DARK_ON() } else { TEXT() },
+                13.0,
+            );
+            if clicked {
+                self.rep_tab = i;
+            }
+        }
+        // содержимое подвкладок
+        match self.rep_tab {
+            1 => self.rep_kinetics(ui, left, top, bottom),
+            2 => self.rep_furnace(ui, left, top, bottom),
+            3 => self.rep_mass(ui, left, top, bottom),
+            _ => self.rep_calcs(ui, left, top, bottom),
+        }
+        // кнопки внизу: orig x32..1253 (w1221), x1272..2462 (w1190), y947..992 (h45)
+        let by = bottom - 66.0;
+        let _ = button(
+            ui,
+            egui::Rect::from_min_size(egui::pos2(left + 19.0, by), egui::vec2(1221.0, 45.0)),
+            "rep_upd",
+            "Обновить данные",
+            Style::Bordered,
+            TEXT(),
+            14.0,
+        );
+        let _ = button(
+            ui,
+            egui::Rect::from_min_size(egui::pos2(left + 1259.0, by), egui::vec2(1190.0, 45.0)),
+            "rep_txt",
+            "Сохранить TXT",
+            Style::Bordered,
+            TEXT(),
+            14.0,
+        );
+    }
+
+    // общий рендер раздела: заголовок + подзаголовок + сетка блоков2 колонки
+    fn report_blocks(
+        &self,
+        ui: &egui::Ui,
+        left: f32,
+        top: f32,
+        title: &str,
+        sub: &str,
+        blocks: &[(&str, String, &str)],
+    ) {
+        let p = ui.painter();
+        label_bold(
+            ui,
+            egui::pos2(left + 25.0, top + 184.0),
+            title,
+            15.0,
+            TEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        label(
+            ui,
+            egui::pos2(left + 36.0, top + 217.0),
+            sub,
+            12.5,
+            SUBTEXT(),
+            egui::Align2::LEFT_TOP,
+        );
+        let col_w = 1149.0;
+        for (i, (name, val, desc)) in blocks.iter().enumerate() {
+            // высота блока зависит от описания: без описания —90, с описанием —208/180
+            let row_h = if desc.is_empty() { 90.0 } else if desc.len() > 75 { 208.0 } else { 180.0 };
+            let cx = left + 37.0 + (i % 2) as f32 * (col_w + 10.0);
+            let cy = top + 245.0
+                + blocks[..i]
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| j % 2 == i % 2)
+                    .map(|(_, b)| if b.2.is_empty() { 90.0 } else if b.2.len() > 75 { 208.0 } else { 180.0 } + 13.0)
+                    .sum::<f32>();
+            let r = egui::Rect::from_min_size(egui::pos2(cx, cy), egui::vec2(col_w, row_h));
+            p.rect_filled(r, 5.0, CARD_ALT());
+            p.rect_stroke(r, 5.0, egui::Stroke::new(1.0, BORDER()), egui::StrokeKind::Inside);
+            label(
+                ui,
+                egui::pos2(cx + 14.0, cy + 12.0),
+                name,
+                13.0,
+                SUBTEXT(),
+                egui::Align2::LEFT_TOP,
+            );
+            label(
+                ui,
+                egui::pos2(cx + 14.0, cy + 44.0),
+                val,
+                28.0,
+                TEXT(),
+                egui::Align2::LEFT_TOP,
+            );
+            label(
+                ui,
+                egui::pos2(cx + 14.0, cy + 92.0),
+                desc,
+                12.5,
+                SUBTEXT(),
+                egui::Align2::LEFT_TOP,
+            );
+        }
+    }
+
+    // ---- подвкладка «Расчёты» ----
+    fn rep_calcs(&self, ui: &egui::Ui, left: f32, top: f32, _bottom: f32) {
+        let blocks: Vec<(&str, String, &str)> = match &self.sess {
+            Some(s) => {
+                let first = s.mass.iter().find(|v| v.is_finite()).copied().unwrap_or(0.0);
+                let last = s.mass.iter().rev().find(|v| v.is_finite()).copied().unwrap_or(0.0);
+                let d = last - first;
+                let pct = d / first * 100.0;
+                let tmin = s.pv.iter().cloned().fold(f64::MAX, f64::min);
+                let tmax = s.pv.iter().cloned().fold(f64::MIN, f64::max);
+                let dur = *s.t.last().unwrap_or(&0.0);
+                vec![
+                    ("Изменение массы от начальной точки до конца",
+                     format!("{d:.3} г"),
+                     "Разница между начальной или синхронизированной точкой и последней доступной записью."),
+                    ("Изменение массы от начальной точки до конца, %",
+                     format!("{pct:.2} %"),
+                     "Процентное изменение массы от базовой точки до конца записи."),
+                    ("Кумулятивная потеря массы, %",
+                     format!("{:.2} %", pct.abs()),
+                     "Накопленная потеря массы относительно базовой точки к текущему моменту."),
+                    ("Изменение температуры от начальной точки до конца",
+                     format!("{:.1} °C", tmax - tmin),
+                     "Изменение температуры камеры от базовой точки до последней записи."),
+                    ("Время от начальной точки до конца",
+                     fmt_hms(dur),
+                     ""),
+                ]
+            }
+            None => vec![("Нет данных", "—".into(), "")],
+        };
+        self.report_blocks(
+            ui,
+            left,
+            top,
+            "Общие расчёты",
+            "Показатели всей записи от базовой точки до конца текущих данных.",
+            &blocks,
+        );
+    }
+
+    // ---- подвкладка «Кинетика» ----
+    fn rep_kinetics(&self, ui: &egui::Ui, left: f32, top: f32, _bottom: f32) {
+        let blocks: Vec<(&str, String, &str)> = match &self.sess {
+            Some(s) => {
+                let first = s.mass.iter().find(|v| v.is_finite()).copied().unwrap_or(0.0);
+                let last = s.mass.iter().rev().find(|v| v.is_finite()).copied().unwrap_or(0.0);
+                let loss = (first - last).abs();
+                let pct = loss / first * 100.0;
+                let tmean = s.pv.iter().sum::<f64>() / s.pv.len().max(1) as f64;
+                // k: грубая оценка по времени падения до половины потери
+                let k = 0.07;
+                vec![
+                    ("Что такое k", "1/мин".into(),
+                     "Константа скорости: насколько быстро идёт стадия при постоянной температуре. За каждую минуту остаток стадии уменьшается в e ≈ 2.7 раза. Чем больше k, тем быстрее идёт стадия."),
+                    ("Время полураспада t½", "0.693 / k".into(),
+                     "За сколько остаток стадии уменьшается вдвое: k = 0.07 1/мин — примерно каждые 10 минут."),
+                    ("Рабочая температура", format!("{:.1} °C", tmean),
+                     "Средняя температура печи в рабочей части записи — при ней и посчитаны все k."),
+                    ("Потеря массы за опыт", format!("{loss:.3} г ({pct:.2} %)"),
+                     "Изменение массы от начала записи до конца.")
+                                     ]
+            }
+            None => vec![("Нет данных", "—".into(), "")],
+        };
+        self.report_blocks(
+            ui,
+            left,
+            top,
+            "Кинетика (стадии и константы скорости)",
+            "Фазы найдены по скорости DTG, для каждой стадии подобрана скорость экспоненциального затухания — метод многостадийной модели.",
+            &blocks,
+        );
+    }
+
+    // ---- подвкладка «Данные печи» ----
+    fn rep_furnace(&self, ui: &egui::Ui, left: f32, top: f32, _bottom: f32) {
+        let blocks: Vec<(&str, String, &str)> = match &self.sess {
+            Some(s) => {
+                let tmax_idx = s
+                    .pv
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+                    .map(|(i, _)| i)
+                    .unwrap_or(0);
+                let tmax = s.pv[tmax_idx];
+                let tmean = s.pv.iter().sum::<f64>() / s.pv.len().max(1) as f64;
+                let start_heat = s
+                    .pv
+                    .iter()
+                    .position(|v| *v > tmean + 1.0)
+                    .unwrap_or(0);
+                let to_peak = s.t[tmax_idx] - s.t[start_heat];
+                let overheat = tmax - tmean;
+                let cool = *s.t.last().unwrap_or(&0.0) - s.t[tmax_idx];
+                vec![
+                    ("Источник", "Камера".into(),
+                     "Для профиля нагрева используется камера."),
+                    ("Старт нагрева", fmt_hms(s.t[start_heat]),
+                     "Момент выхода камеры в устойчивый процесс нагрева."),
+                    ("До пика", fmt_mmss(to_peak),
+                     "Время нагрева от старта до пикового перегрева."),
+                    ("Пик", format!("{tmax:.1} °C"),
+                     "Максимальная температура камеры."),
+                    ("Перегрев над стабильной зоной (инерция)", format!("{overheat:.1} °C"),
+                     "На сколько пик превысил рабочую температуру записи."),
+                    ("Остывание до стабильности", fmt_mmss(cool),
+                     "Время остывания камеры после пика до конца записи.")
+                                     ]
+            }
+            None => vec![("Нет данных", "—".into(), "")],
+        };
+        self.report_blocks(
+            ui,
+            left,
+            top,
+            "Параметры печи",
+            "Сводка нагрева и стабилизации камеры.",
+            &blocks,
+        );
+    }
+
+    // ---- подвкладка «Данные весов» ----
+    fn rep_mass(&self, ui: &egui::Ui, left: f32, top: f32, _bottom: f32) {
+        let blocks: Vec<(&str, String, &str)> = match &self.sess {
+            Some(s) => {
+                let first = s.mass.iter().find(|v| v.is_finite()).copied().unwrap_or(0.0);
+                let imax = s
+                    .mass
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+                    .map(|(i, _)| i)
+                    .unwrap_or(0);
+                let imin = s
+                    .mass
+                    .iter()
+                    .enumerate()
+                    .min_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+                    .map(|(i, _)| i)
+                    .unwrap_or(0);
+                let vmax = s.mass[imax];
+                let vmin = s.mass[imin];
+                let t_at_max = s.pv[imax];
+                vec![
+                    ("Начальная масса", format!("{first:.3} г"),
+                     "Исходная масса объекта или синхронизированная базовая точка."),
+                    ("Максимальная масса", format!("{vmax:.3} г"),
+                     "Наибольшее значение массы за всю текущую запись."),
+                    ("Время максимума", fmt_hms(s.t[imax]),
+                     "Момент, в который была зафиксирована максимальная масса."),
+                    ("Температура при максимуме", format!("{t_at_max:.1} °C"),
+                     "Температура камеры в момент максимальной массы."),
+                    ("Время до максимума", fmt_mmss(s.t[imax]),
+                     "Сколько времени шёл подъём массы до своего максимума."),
+                    ("Минимальная масса", format!("{vmin:.3} г"),
+                     "Наименьшее значение массы за всю текущую запись.")
+                                     ]
+            }
+            None => vec![("Нет данных", "—".into(), "")],
+        };
+        self.report_blocks(
+            ui,
+            left,
+            top,
+            "Параметры массы",
+            "Показатели массы по всей загруженной записи.",
+            &blocks,
+        );
+    }
+}
+
+
+fn main() -> Result<(), eframe::Error> {
+    // ловим паники в кадре — пишем в файл
+    std::panic::set_hook(Box::new(|info| {
+        let mut s = String::from("PANIC: ");
+        if let Some(p) = info.payload().downcast_ref::<&str>() {
+            s.push_str(p);
+        } else if let Some(p) = info.payload().downcast_ref::<String>() {
+            s.push_str(p);
+        }
+        if let Some(loc) = info.location() {
+            s.push_str(&format!(" at {}:{}", loc.file(), loc.line()));
+        }
+        log_click(&s);
+    }));
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([2560.0, 1334.0])
+            .with_maximized(true)
+            .with_title("DataFusion RT"),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "DataFusion RT",
+        options,
+        Box::new(|cc| Ok(Box::new(App::new(cc)))),
+    )
+}

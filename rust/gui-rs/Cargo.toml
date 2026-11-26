@@ -1,0 +1,12 @@
+[package]
+name = "gui-rs"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "clipboard", "accesskit"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.15"
+rust_xlsxwriter = "0.79"
+png = "0.17"
