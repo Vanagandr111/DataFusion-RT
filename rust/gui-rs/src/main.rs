@@ -2743,13 +2743,20 @@ impl App {
                     .size()
                     .x
                 }) + 46.0;
-            let r = egui::Rect::from_min_size(egui::pos2(x, ty), egui::vec2(tw, th));
+            let r = egui::Rect::from_min_size(egui::pos2(x, ty + 1.0), egui::vec2(tw, th - 1.0));
             let on = i == *active;
-            // orig: активная вкладка залита акцентом, неактивная — фон рамки (28,39,51)
+            // ttk.Notebook: скругление сверху, рамка у каждой вкладки
+            let rad = egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 };
             ui.painter().rect_filled(
                 r,
-                0.0,
+                rad,
                 if on { ACCENT() } else { c(0x1C, 0x27, 0x33) },
+            );
+            ui.painter().rect_stroke(
+                r,
+                rad,
+                egui::Stroke::new(1.0, if on { ACCENT() } else { BORDER() }),
+                egui::StrokeKind::Inside,
             );
             ui.painter().text(
                 r.center(),
@@ -3351,29 +3358,64 @@ impl App {
         label(ui, pos2(l, panel.top() + 362.0), "Корректные изменения применяются и записываются в config.yaml сразу после редактирования.", 12.5, SUBTEXT(), egui::Align2::LEFT_TOP);
         label(ui, pos2(l, panel.top() + 394.0), "Отложенных изменений нет: всё, что показано на вкладках, уже записано.", 12.5, SUBTEXT(), egui::Align2::LEFT_TOP);
         // вкладки y442..503, h62, без зазоров
+        // ttk.Notebook: вкладки в рамке, скругление только сверху, активная слита с телом
         let names = ["Устройства", "Весы", "Печь", "Приложение", "Интерфейс"];
         let ty = panel.top() + 442.0;
         let th = 62.0;
+        let right = panel.right() - 25.0;
+        // структура оригинала: панель вкладок на app_bg (11,17,23) в рамке,
+        // внутри неё отдельная карточка контента на card_bg (22,31,41), тоже в рамке
+        let frame_c = c(0xEE, 0xEB, 0xE7);
+        let pane = Rect::from_min_max(pos2(l - 8.0, ty - 26.0), pos2(right + 4.0, panel.top() + 962.0));
+        ui.painter().rect_filled(pane, 0.0, APP_BG());
+        ui.painter().rect_stroke(pane, 0.0, egui::Stroke::new(1.0, frame_c), egui::StrokeKind::Inside);
+        let card = Rect::from_min_max(pos2(l + 5.0, ty + th - 2.0), pos2(right - 2.0, panel.top() + 960.0));
+        ui.painter().rect_filled(card, 0.0, CARD());
+        ui.painter().rect_stroke(card, 0.0, egui::Stroke::new(1.0, frame_c), egui::StrokeKind::Inside);
+
+        let pn = ui.painter();
+        pn.line_segment([pos2(l, ty), pos2(right, ty)], egui::Stroke::new(1.0, BORDER()));
         let mut tx = l;
+        let mut active_rect: Option<Rect> = None;
         for (i, name) in names.iter().enumerate() {
-            let tw = self.text_w(ui, name, 13.0) + 56.0;
-            let r = Rect::from_min_size(pos2(tx, ty), vec2(tw, th));
+            let tw = self.text_w(ui, name, 11.0) + 56.0;
+            let r = Rect::from_min_size(pos2(tx, ty + 1.0), vec2(tw, th - 1.0));
             let on = self.set_tab == i;
-            if on {
-                ui.painter().rect_filled(r, 3.0, ACCENT());
-            } else {
-                ui.painter().rect_filled(r, 3.0, c(0x18, 0x22, 0x2C));
-            }
-            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *name, egui::FontId::new(13.0 * fk(), egui::FontFamily::Name("ss".into())), if on { DARK_ON() } else { TEXT() });
+            let rad = egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 };
+            let p = ui.painter();
+            p.rect_filled(r, rad, if on { ACCENT() } else { c(0x1C, 0x27, 0x33) });
+            p.rect_stroke(r, rad, egui::Stroke::new(1.0, if on { ACCENT() } else { BORDER() }), egui::StrokeKind::Inside);
+            p.text(r.center(), egui::Align2::CENTER_CENTER, *name, egui::FontId::new(11.0 * fk(), egui::FontFamily::Name("ss".into())), if on { DARK_ON() } else { TEXT() });
             if ui.interact(r, ui.scope_id().with(format!("stb{i}")), egui::Sense::click()).clicked() {
                 self.set_tab = i;
             }
+            if on {
+                active_rect = Some(r);
+            }
             tx += tw;
+        }
+        // структура оригинала: панель вкладок на app_bg (11,17,23) в рамке,
+        // внутри неё отдельная карточка контента на card_bg (22,31,41), тоже в рамке
+        let frame_c = c(0xEE, 0xEB, 0xE7);
+        let pane = Rect::from_min_max(pos2(l - 8.0, ty - 26.0), pos2(right + 4.0, panel.top() + 962.0));
+        ui.painter().rect_filled(pane, 0.0, APP_BG());
+        ui.painter().rect_stroke(pane, 0.0, egui::Stroke::new(1.0, frame_c), egui::StrokeKind::Inside);
+        let card = Rect::from_min_max(pos2(l + 5.0, ty + th - 2.0), pos2(right - 2.0, panel.top() + 960.0));
+        ui.painter().rect_filled(card, 0.0, CARD());
+        ui.painter().rect_stroke(card, 0.0, egui::Stroke::new(1.0, frame_c), egui::StrokeKind::Inside);
+        if let Some(ar) = active_rect {
+            ui.painter().rect_filled(
+                Rect::from_min_size(pos2(ar.left() + 2.0, ty + th - 4.0), vec2(ar.width() - 4.0, 5.0)),
+                0.0,
+                ACCENT(),
+            );
         }
         // контент
         let cy = panel.top() + 520.0;
+        let cl = l + 12.0;
         if self.set_tab == 0 {
-            self.settings_devices2(ui, l, panel, cy);
+            label_bold(ui, pos2(cl, panel.top() + 512.0), "Устройства", 13.0, TEXT(), egui::Align2::LEFT_TOP);
+            self.settings_devices2(ui, cl, panel, cy + 30.0);
         } else {
             let t = match self.set_tab {
                 1 => "Весы: выберите COM-порт USB-Serial адаптера (CH340, WCH, USB-SERIAL).",
@@ -3381,7 +3423,7 @@ impl App {
                 3 => "Приложение: путь журнала, автосохранение сессий, параметры запуска.",
                 _ => "Интерфейс: тема оформления и размер шрифта.",
             };
-            label(ui, pos2(l, cy), t, 13.0, TEXT(), egui::Align2::LEFT_TOP);
+            label(ui, pos2(cl, cy), t, 13.0, TEXT(), egui::Align2::LEFT_TOP);
         }
     }
 
