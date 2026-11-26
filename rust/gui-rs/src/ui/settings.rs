@@ -171,7 +171,7 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
     label(ui, o + vec2(px(26.92), px(132.92)), "Быстрые действия", 10.5, subtext(), Align2::LEFT_TOP);
 
     // ---------- быстрые действия: 3 равные колонки ----------
-    let hc = o + vec2(px(26.92), px(156.92));
+    let hc = o + vec2(px(26.92), px(171.92));
     let total = px(1363.85);
     let gap = px(10.0);
     let cw = (total - 2.0 * gap) / 3.0;
@@ -202,7 +202,7 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
     label(ui, egui::pos2(pl.left() + px(10.0), pl.center().y), "Автосохранение включено", 10.0, dark_on(), Align2::LEFT_CENTER);
     label(
         ui,
-        o + vec2(px(26.92), px(254.61)),
+        o + vec2(px(26.92), px(266.92)),
         "Корректные изменения применяются и записываются в config.yaml сразу после редактирования.",
         10.0,
         subtext(),
@@ -283,21 +283,21 @@ fn devices_tab(ui: &mut Ui, area: Rect, st: &mut SettingsState) {
     let b = |dx: f32, dy: f32| lf.min + vec2(px(dx), px(dy));
 
     // строка 1: лейбл | ComboBox | пояснение
-    label(ui, b(13.08, 65.38), "Порт весов", 13.0, text(), Align2::LEFT_TOP);
-    let r1 = Rect::from_min_size(b(110.77, 58.46), vec2(px(688.46), px(38.46)));
+    label(ui, b(13.08, 72.31), "Порт весов", 13.0, text(), Align2::LEFT_TOP);
+    let r1 = Rect::from_min_size(b(114.62, 44.62), vec2(px(710.0), px(34.0)));
     combo(ui, r1, &mut st.port_scale);
-    label_wrap(ui, b(810.77, 37.69), DEVICES[0].0, 11.0, subtext(), px(528.46));
+    label_wrap(ui, b(810.77, 37.69), DEVICES[0].0, 12.5, subtext(), px(528.46));
     // строка 2
-    label(ui, b(13.08, 133.85), "Порт печи", 13.0, text(), Align2::LEFT_TOP);
-    let r2 = Rect::from_min_size(b(110.77, 126.92), vec2(px(688.46), px(38.46)));
+    label(ui, b(13.08, 140.77), "Порт печи", 13.0, text(), Align2::LEFT_TOP);
+    let r2 = Rect::from_min_size(b(114.62, 113.08), vec2(px(710.0), px(34.0)));
     combo_ph(ui, r2, &mut st.port_furnace, "COM11");
-    label_wrap(ui, b(810.77, 117.69), DEVICES[1].0, 11.0, subtext(), px(528.46));
+    label_wrap(ui, b(810.77, 117.69), DEVICES[1].0, 12.5, subtext(), px(528.46));
     // чекбокс + подзаголовок
     let cb = Rect::from_min_size(b(13.08, 180.0), vec2(px(16.0), px(16.0)));
     checkbox(ui, cb, true, "Автопоиск COM-портов при запуске", 12.0);
     label_wrap(ui, b(13.08, 211.54), "Автопоиск подбирает COM-порты отдельно для весов и печи и сразу показывает, что назначено, а что не найдено.", 11.0, subtext(), px(900.0));
     // 4 кнопки на всю ширину карточки
-    let bf = Rect::from_min_size(b(13.08, 253.08), vec2(px(1326.15), px(38.0)));
+    let bf = Rect::from_min_size(b(13.08, 258.0), vec2(px(1326.15), px(43.85)));
     let g = px(10.0);
     let bw = (bf.width() - 3.0 * g) / 4.0;
     for (i, nm) in ["Обновить порты", "Автопоиск", "Проверить весы", "Проверить печь"].iter().enumerate() {
@@ -367,7 +367,7 @@ fn form_tab(ui: &mut Ui, area: Rect, rows: &[Row], wide: bool) {
         let y = 56.92 + 76.15 * i as f32;
         let yy = area.min.y + px(y);
         label(ui, egui::pos2(area.min.x + px(13.08), yy), r.label, 10.5, text(), Align2::LEFT_TOP);
-        let cr = Rect::from_min_size(egui::pos2(area.min.x + px(cx), area.min.y + px(y - 6.15)), vec2(px(210.0), px(38.46)));
+        let cr = Rect::from_min_size(egui::pos2(area.min.x + px(cx), area.min.y + px(y - 6.15)), vec2(px(210.0), px(34.0)));
         if r.check {
             let c = Rect::from_min_size(egui::pos2(cr.left(), area.min.y + px(y)), vec2(px(16.0), px(16.0)));
             checkbox(ui, c, true, "", 10.0);
