@@ -606,6 +606,10 @@ struct App {
     port_furnace: String,
     test_mode: bool,
     set_tab: usize,
+    scale_auto: bool,
+    scale_x: String,
+    scale_y: String,
+    scale_h: String,
 }
 
 const NAV: [(&str, bool); 8] = [
@@ -734,6 +738,10 @@ impl App {
             port_furnace: String::new(),
             test_mode: false,
             set_tab: 0,
+            scale_auto: true,
+            scale_x: "10".to_string(),
+            scale_y: "1".to_string(),
+            scale_h: "1".to_string(),
         };
         // отладка скриншотов: FUSION_MODAL=help|tools|about открывает модалку при старте
         if let Ok(k) = std::env::var("FUSION_MODAL") {
@@ -742,6 +750,7 @@ impl App {
                 "tools" => "tools",
                 "about" => "about",
                 "settings" => "settings",
+                "scale" => "scale",
                 _ => "help",
             };
             app.modal = Some(key);
@@ -2502,6 +2511,7 @@ impl App {
             "help" | "tools" => (1118.0, 858.0),
             "about" => (728.0, 442.0),
             "settings" => (1843.0, 984.0),
+            "scale" => (806.0, 611.0),
             "edit" => (520.0, 230.0),
             _ => (520.0, 200.0),
         };
@@ -2524,6 +2534,7 @@ impl App {
                 "Краткая карта кнопок правой панели и режимов расчётов.",
             ),
             "edit" => ("Редактировать", ""),
+            "scale" => ("Параметры масштаба", ""),
             "settings" => (
                 "Параметры подключения и оформления",
                 "Выберите порты, проверьте связь с приборами, настройте тестовый режим и оформление интерфейса.",
@@ -2566,6 +2577,9 @@ impl App {
             "settings" => {
                 self.settings_body3(ui, panel);
             }
+            "scale" => {
+                self.scale_body(ui, panel);
+            }
             "edit" => {
                 if Self::edit_body(
                     ui,
@@ -2581,7 +2595,8 @@ impl App {
         }
         // кнопка «Закрыть»: в orig у «Инструкции»/«Инструментов» её нет (закрытие — крестик окна);
         // у «Об авторе» — на всю ширину, у «Редактировать» — справа внизу
-        // кнопка «Закрыть» есть во всех модалках: без неё окно нечем закрыть, кроме клика мимо
+        // у форм («Настройки», «Масштаб») кнопка «Закрыть» нарисована внутри тела окна
+        let form_owns_close = kind == "scale" || kind == "settings";
         let (bx, by, bw) = if kind == "about" {
             // orig: акцентная кнопка x23..704, y302..348
             (
@@ -2594,24 +2609,27 @@ impl App {
         };
         let btn_h = if kind == "about" { 46.0 } else { 36.0 };
         let btn = egui::Rect::from_min_size(egui::pos2(bx, by), egui::vec2(bw, btn_h));
-        let pc = ui.painter();
-        pc.rect_filled(btn, 4.0, BTN_BG());
-        pc.rect_stroke(
-            btn,
-            4.0,
-            egui::Stroke::new(1.0, BORDER()),
-            egui::StrokeKind::Inside,
-        );
-        pc.text(
-            btn.center(),
-            egui::Align2::CENTER_CENTER,
-            "Закрыть",
-            egui::FontId::proportional(14.0 * fk()),
-            TEXT(),
-        );
-        if ui
-            .interact(btn, ui.scope_id().with("modal_close"), egui::Sense::click())
-            .clicked()
+        if !form_owns_close {
+            let pc = ui.painter();
+            pc.rect_filled(btn, 4.0, BTN_BG());
+            pc.rect_stroke(
+                btn,
+                4.0,
+                egui::Stroke::new(1.0, BORDER()),
+                egui::StrokeKind::Inside,
+            );
+            pc.text(
+                btn.center(),
+                egui::Align2::CENTER_CENTER,
+                "Закрыть",
+                egui::FontId::proportional(14.0 * fk()),
+                TEXT(),
+            );
+        }
+        if !form_owns_close
+            && ui
+                .interact(btn, ui.scope_id().with("modal_close"), egui::Sense::click())
+                .clicked()
         {
             self.modal = None;
         }
@@ -3322,6 +3340,61 @@ impl App {
             let _ = button(ui, Rect::from_min_size(pos2(l + i as f32 * 214.0, y4), vec2(200.0, 40.0)), &format!("sda{i}"), nm, Style::Bordered, TEXT(), 13.0);
         }
         let _ = panel;
+    }
+
+    // ---- «Масштаб графика» 1:1 (806x611) ----
+    fn scale_body(&mut self, ui: &mut egui::Ui, panel: egui::Rect) {
+        use egui::{pos2, vec2, Rect};
+        let l = panel.left() + 20.0;
+        let r = panel.right() - 21.0;
+        // чекбокс y142..164
+        label(ui, pos2(l, panel.top() + 64.0), "Настройки применяются ко всем режимам графика", 11.5, TEXT(), egui::Align2::LEFT_TOP);
+        label(ui, pos2(l, panel.top() + 92.0), "и сохраняются для PNG.", 11.5, TEXT(), egui::Align2::LEFT_TOP);
+        let cb = Rect::from_min_size(pos2(l, panel.top() + 140.0), vec2(18.0, 18.0));
+        ui.painter().rect_filled(cb, 3.0, if self.scale_auto { ACCENT() } else { CARD_ALT() });
+        ui.painter().rect_stroke(cb, 3.0, egui::Stroke::new(1.0, if self.scale_auto { ACCENT() } else { BORDER() }), egui::StrokeKind::Inside);
+        if self.scale_auto {
+            ui.painter().text(cb.center(), egui::Align2::CENTER_CENTER, "×", egui::FontId::proportional(15.0 * fk()), DARK_ON());
+        }
+        label(ui, pos2(cb.right() + 9.0, panel.top() + 141.0), "Автомасштабирование", 9.2, TEXT(), egui::Align2::LEFT_TOP);
+        if ui.interact(cb.expand(4.0), ui.scope_id().with("sc_cb"), egui::Sense::click()).clicked() {
+            self.scale_auto = !self.scale_auto;
+        }
+        // три поля: 181..217, 228..264, 275..311; поле x183..r
+        let rows: [(&str, &str, f32); 3] = [
+            ("Длина оси X, сек", "Сколько последних секунд держать в окне в ручном режиме.", 181.0),
+            ("Длина оси Y", "Высота видимого диапазона по Y в ручном режиме.", 228.0),
+            ("Запас сверху", "Сколько добавлять сверху от текущего максимума.", 275.0),
+        ];
+        let fx = panel.left() + 183.0;
+        for (i, (name, hint, y)) in rows.iter().enumerate() {
+            label(ui, pos2(l, panel.top() + y + 12.0), name, 9.2, TEXT(), egui::Align2::LEFT_TOP);
+            let fr = Rect::from_min_size(pos2(fx, panel.top() + y), vec2(r - fx, 36.0));
+            ui.painter().rect_filled(fr, 3.0, c(0x24, 0x31, 0x40));
+            ui.painter().rect_stroke(fr, 3.0, egui::Stroke::new(1.0, BORDER()), egui::StrokeKind::Inside);
+            let buf = match i { 0 => &mut self.scale_x, 1 => &mut self.scale_y, _ => &mut self.scale_h };
+            let te = egui::TextEdit::singleline(buf)
+                .frame(egui::Frame::NONE)
+                .text_color(TEXT())
+                .font(egui::FontId::proportional(9.2 * fk()))
+                .margin(egui::Margin::symmetric(8, 6));
+            ui.put(fr.shrink2(vec2(1.0, 4.0)), te);
+            if i == 2 {
+                label(ui, pos2(l, panel.top() + y + 43.0), hint, 9.0, SUBTEXT(), egui::Align2::LEFT_TOP);
+            }
+        }
+        // кнопки y377..426: Применить 20..389, Закрыть 405..785
+        let by = panel.top() + 377.0;
+        if button(ui, Rect::from_min_size(pos2(l, by), vec2(369.0, 49.0)), "sc_apply", "Применить", Style::Accent, DARK_ON(), 9.5) {
+            let _ = std::fs::write(
+                r"D:\projects\labforge-rust\plot_scale.txt",
+                format!("auto={}\nx={}\ny={}\nh={}\n", self.scale_auto, self.scale_x, self.scale_y, self.scale_h),
+            );
+            self.modal = None;
+        }
+        if button(ui, Rect::from_min_size(pos2(l + 385.0, by), vec2(r - (l + 385.0), 49.0)), "sc_close", "Закрыть", Style::Bordered, TEXT(), 9.5) {
+            self.modal = None;
+        }
     }
 
     // ---- «Об авторе»: текст 5 строк + ссылки + Закрыть ----
