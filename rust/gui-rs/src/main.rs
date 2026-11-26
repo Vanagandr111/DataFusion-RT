@@ -5,6 +5,8 @@
 use eframe::egui;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+mod ui;
+
 // коэффициент шрифтов = масштаб монитора (ppp до принудительного 1.0)
 static FONT_K: AtomicU32 = AtomicU32::new(0x3FC00000);
 fn spaced1(s: &str) -> String {
@@ -2653,7 +2655,19 @@ impl App {
                 self.settings_body3(ui, panel);
             }
             "scale" => {
-                self.scale_body(ui, panel);
+                let mut st = ui::scale::ScaleState {
+                    auto: self.scale_auto,
+                    x: std::mem::take(&mut self.scale_x),
+                    y: std::mem::take(&mut self.scale_y),
+                    h: std::mem::take(&mut self.scale_h),
+                };
+                if ui::scale::draw(ui, panel, &mut st) {
+                    self.modal = None;
+                }
+                self.scale_auto = st.auto;
+                self.scale_x = st.x;
+                self.scale_y = st.y;
+                self.scale_h = st.h;
             }
             "edit" => {
                 if Self::edit_body(
