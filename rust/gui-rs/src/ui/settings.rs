@@ -339,6 +339,32 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
         });
     });
 
+    // вертикальный ползунок справа: рисуется и тянется мышью, как TScrollbar
+    {
+        let sb = Rect::from_min_max(
+            egui::pos2(cont.left() + px(1356.15), cont.top() + px(2.0)),
+            egui::pos2(cont.left() + px(1364.6), cont.bottom() - px(2.0)),
+        );
+        ui.painter().rect_filled(sb, 2.0, c(0x0B, 0x11, 0x17));
+        let frac = (inner.height() / content_h.max(1.0)).clamp(0.10, 1.0);
+        let th = (sb.height() * frac).max(24.0);
+        let span = (sb.height() - th).max(1.0);
+        let t_off = if max_scroll > 1.0 {
+            (st.scroll / max_scroll).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let thumb = Rect::from_min_size(sb.min + vec2(1.0, span * t_off), vec2(sb.width() - 2.0, th));
+        ui.painter().rect_filled(thumb, 2.0, c(0x1C, 0x27, 0x33));
+        let r = ui.interact(thumb, egui::Id::new("set_sb"), egui::Sense::click_and_drag());
+        if (r.dragged() || r.clicked()) && max_scroll > 1.0 {
+            if let Some(pos) = ui.ctx().pointer_interact_pos() {
+                let t = ((pos.y - sb.top() - th * 0.5) / span).clamp(0.0, 1.0);
+                st.scroll = t * max_scroll;
+            }
+        }
+    }
+
     close
 }
 
@@ -367,18 +393,6 @@ fn devices_tab(ui: &mut Ui, area: Rect, vb: f32, st: &mut SettingsState) {
     ui.painter().rect_filled(Rect::from_min_size(tp - vec2(2.0, px(8.0)), vec2(px(96.0), px(16.0))), 0.0, card());
     label(ui, tp, "Устройства", 11.5, text(), Align2::LEFT_TOP);
     // вертикальный скроллбар справа, как Canvas+TScrollbar в оригинале
-    let sb = Rect::from_min_max(
-        egui::pos2(lf.left() + px(1356.15), lf.top() + px(2.0)),
-        egui::pos2(lf.left() + px(1364.6), lf.bottom() - px(2.0)),
-    );
-    ui.painter().rect_filled(sb, 2.0, c(0x0B, 0x11, 0x17));
-    let total = (px(tab_content_h(0)) - lf.height()).max(1.0);
-    let frac = (lf.height() / (lf.height() + total)).clamp(0.12, 1.0);
-    let th = sb.height() * frac;
-    let span = sb.height() - th;
-    let t_off = (st.scroll / total).clamp(0.0, 1.0);
-    let thumb = Rect::from_min_size(sb.min + vec2(1.0, span * t_off), vec2(sb.width() - 2.0, th));
-    ui.painter().rect_filled(thumb, 2.0, c(0x1C, 0x27, 0x33));
     let b = |dx: f32, dy: f32| lf.min + vec2(px(dx), px(dy));
 
     // строка 1: лейбл | ComboBox | пояснение
