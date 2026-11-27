@@ -2545,6 +2545,7 @@ impl App {
                     tab: self.set_tab,
                     saved: false,
                     save_failed: false,
+                    scroll: 0.0,
                 };
                 if ui::settings::draw(ui, panel, &mut s) {
                     self.modal = None;

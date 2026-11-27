@@ -11,6 +11,7 @@ pub struct SettingsState {
     pub tab: usize,
     pub saved: bool,
     pub save_failed: bool,
+    pub scroll: f32,
 }
 
 const TABS: [&str; 5] = ["Устройства", "Весы", "Печь", "Приложение", "Интерфейс"];
@@ -298,10 +299,19 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
     );
     ui.painter().rect_stroke(cont, 0.0, egui::Stroke::new(1.0, c(0xEE, 0xEB, 0xE7)), egui::StrokeKind::Inside);
     let inner = Rect::from_min_max(cont.min + vec2(1.0, 1.0), cont.max - vec2(1.0, 1.0));
+    let content_h = px(tab_content_h(st.tab));
+    let max_scroll = (content_h - inner.height()).max(0.0);
+    if ui.rect_contains_pointer(inner) {
+        let d = ui.input(|i| i.smooth_scroll_delta.y);
+        if d != 0.0 {
+            st.scroll = (st.scroll - d).clamp(0.0, max_scroll);
+        }
+    }
+    st.scroll = st.scroll.clamp(0.0, max_scroll);
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.set_clip_rect(inner.intersect(ui.clip_rect()));
-            let content = ui.max_rect();
+            ui.set_clip_rect(inner);
+            let content = Rect::from_min_size(inner.min - vec2(0.0, st.scroll), inner.size());
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(content));
             match st.tab {
                 0 => devices_tab(&mut child, content, st),
@@ -332,6 +342,17 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
 }
 
 /// Карточка «Устройства»: LabelFrame с серой рамкой, заголовок внутри, три колонки в строке.
+fn tab_content_h(tab: usize) -> f32 {
+    let row = |n: usize| 56.92 + 76.15 * n as f32 + 30.0;
+    match tab {
+        0 => 760.0,
+        1 => row(rows_scale().len()),
+        2 => row(rows_furnace().len()),
+        3 => row(rows_app().len()) + 26.0 + row(rows_log().len()),
+        _ => 96.0 + row(rows_font().len()) + 26.0 + row(rows_iface().len()),
+    }
+}
+
 fn devices_tab(ui: &mut Ui, area: Rect, st: &mut SettingsState) {
     let px = |v: f32| v * SC;
     let lf = Rect::from_min_size(
@@ -350,7 +371,12 @@ fn devices_tab(ui: &mut Ui, area: Rect, st: &mut SettingsState) {
         egui::pos2(lf.left() + px(1364.6), lf.bottom() - px(2.0)),
     );
     ui.painter().rect_filled(sb, 2.0, c(0x0B, 0x11, 0x17));
-    let thumb = Rect::from_min_size(sb.min + vec2(1.0, 0.0), vec2(sb.width() - 2.0, sb.height() * 0.45));
+    let total = (px(tab_content_h(0)) - lf.height()).max(1.0);
+    let frac = (lf.height() / (lf.height() + total)).clamp(0.12, 1.0);
+    let th = sb.height() * frac;
+    let span = sb.height() - th;
+    let t_off = (st.scroll / total).clamp(0.0, 1.0);
+    let thumb = Rect::from_min_size(sb.min + vec2(1.0, span * t_off), vec2(sb.width() - 2.0, th));
     ui.painter().rect_filled(thumb, 2.0, c(0x1C, 0x27, 0x33));
     let b = |dx: f32, dy: f32| lf.min + vec2(px(dx), px(dy));
 
@@ -432,10 +458,7 @@ fn section(ui: &mut Ui, area: Rect, title: &str, rows: Vec<Row>, wide: bool) {
 }
 
 fn section_at(ui: &mut Ui, area: Rect, top: f32, title: &str, rows: Vec<Row>, wide: bool) {
-    let px = |v: f32| v * SC;
-    if top + px(72.0) > area.min.y + px(352.31) {
-        return;
-    }
+    let px = |v: f32| v * SC;
     let lf = Rect::from_min_max(
         egui::pos2(area.min.x + px(2.0), top),
         egui::pos2(area.max.x - px(2.0), top + px(56.92 + 76.15 * rows.len() as f32 + 24.0)),
@@ -453,10 +476,7 @@ fn form_tab(ui: &mut Ui, area: Rect, rows: &[Row], wide: bool) {
     let hx = if wide { 501.54 } else { 443.08 };
     for (i, r) in rows.iter().enumerate() {
         let y = 56.92 + 76.15 * i as f32;
-        let yy = area.min.y + px(y);
-        if yy > area.min.y + px(352.31) - px(12.0) {
-            break;
-        }
+        let yy = area.min.y + px(y);
         label_wrap(
             ui,
             egui::pos2(area.min.x + px(13.08), yy),
