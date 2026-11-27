@@ -739,7 +739,10 @@ impl App {
             port_scale: String::new(),
             port_furnace: String::new(),
             test_mode: false,
-            set_tab: 0,
+            set_tab: std::env::var("FUSION_SETTINGS_TAB")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
             scale_auto: true,
             scale_x: "10".to_string(),
             scale_y: "1".to_string(),

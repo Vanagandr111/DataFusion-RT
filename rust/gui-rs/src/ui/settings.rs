@@ -240,6 +240,7 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
     let inner = Rect::from_min_max(cont.min + vec2(1.0, 1.0), cont.max - vec2(1.0, 1.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.set_clip_rect(inner.intersect(ui.clip_rect()));
             let content = ui.max_rect();
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(content));
             match st.tab {
@@ -275,7 +276,7 @@ fn devices_tab(ui: &mut Ui, area: Rect, st: &mut SettingsState) {
     let px = |v: f32| v * SC;
     let lf = Rect::from_min_size(
         area.min + vec2(px(9.23), px(9.23)),
-        vec2(px(1352.31), px(723.85)),
+        vec2(px(1352.31), px(352.31)),
     );
     ui.painter().rect_filled(lf, 2.0, card());
     ui.painter().rect_stroke(lf, 2.0, egui::Stroke::new(1.0, c(0x4A, 0x5A, 0x6C)), egui::StrokeKind::Inside);
@@ -359,6 +360,9 @@ fn section(ui: &mut Ui, area: Rect, title: &str, rows: Vec<Row>, wide: bool) {
 
 fn section_at(ui: &mut Ui, area: Rect, top: f32, title: &str, rows: Vec<Row>, wide: bool) {
     let px = |v: f32| v * SC;
+    if top + px(72.0) > area.min.y + px(352.31) {
+        return;
+    }
     let lf = Rect::from_min_max(
         egui::pos2(area.min.x + px(2.0), top),
         egui::pos2(area.max.x - px(2.0), top + px(56.92 + 76.15 * rows.len() as f32 + 24.0)),
@@ -377,7 +381,17 @@ fn form_tab(ui: &mut Ui, area: Rect, rows: &[Row], wide: bool) {
     for (i, r) in rows.iter().enumerate() {
         let y = 56.92 + 76.15 * i as f32;
         let yy = area.min.y + px(y);
-        label(ui, egui::pos2(area.min.x + px(13.08), yy), r.label, 10.5, text(), Align2::LEFT_TOP);
+        if yy > area.min.y + px(352.31) - px(12.0) {
+            break;
+        }
+        label_wrap(
+            ui,
+            egui::pos2(area.min.x + px(13.08), yy),
+            r.label,
+            10.5,
+            text(),
+            px(cx - 17.0),
+        );
         let cr = Rect::from_min_size(egui::pos2(area.min.x + px(cx), area.min.y + px(y - 6.15)), vec2(px(210.0), px(38.46)));
         if r.check {
             let c = Rect::from_min_size(egui::pos2(cr.left(), area.min.y + px(y)), vec2(px(16.0), px(16.0)));
@@ -389,6 +403,7 @@ fn form_tab(ui: &mut Ui, area: Rect, rows: &[Row], wide: bool) {
             let mut tmp = String::new();
             entry(ui, cr, &mut tmp, 10.5);
         }
-        label_wrap(ui, egui::pos2(area.min.x + px(hx), area.min.y + px(y - 15.38)), r.hint, 9.5, subtext(), if wide { px(372.31) } else { px(364.62) });
+        let hint_w = (area.right() - px(13.0)) - (area.min.x + px(hx));
+        label_wrap(ui, egui::pos2(area.min.x + px(hx), area.min.y + px(y - 15.38)), r.hint, 9.5, subtext(), hint_w);
     }
 }
