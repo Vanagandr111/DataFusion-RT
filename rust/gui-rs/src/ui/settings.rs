@@ -304,8 +304,8 @@ fn devices_tab(ui: &mut Ui, area: Rect, st: &mut SettingsState) {
     combo_ph(ui, r2, &mut st.port_furnace, "COM11");
     label_wrap(ui, b(787.69, 121.54), DEVICES[1].0, 14.5, subtext(), px(560.0));
     // чекбокс + подзаголовок
-    let cb = Rect::from_min_size(b(13.08, 180.0), vec2(px(16.0), px(16.0)));
-    checkbox(ui, cb, true, "Автопоиск COM-портов при запуске", 12.0);
+    let cb = Rect::from_min_size(b(13.08, 186.92), vec2(px(16.0), px(16.0)));
+        checkbox(ui, cb, false, "Автопоиск COM-портов при запуске", 13.2);
     label_wrap(ui, b(13.08, 211.54), "Автопоиск подбирает COM-порты отдельно для весов и печи и сразу показывает, что назначено, а что не найдено.", 11.0, subtext(), px(900.0));
     // 4 кнопки на всю ширину карточки
     let bf = Rect::from_min_size(b(13.08, 258.0), vec2(px(1326.15), px(43.85)));
@@ -315,7 +315,7 @@ fn devices_tab(ui: &mut Ui, area: Rect, st: &mut SettingsState) {
         let r = Rect::from_min_size(bf.min + vec2((bw + g) * i as f32, 0.0), vec2(bw, bf.height()));
         let _ = button(ui, r, &format!("sda{i}"), nm, false, text(), 11.5);
     }
-    label(ui, b(13.08, 312.31), "Автопоиск COM-портов выполняется...", 12.0, subtext(), Align2::LEFT_TOP);
+    label(ui, b(13.08, 294.62), "Автопоиск COM-портов выполняется...", 12.0, subtext(), Align2::LEFT_TOP);
     label(ui, b(13.08, 700.0), "Режим печи только для чтения. Отправка команд в контроллер из программы отключена, чтобы не конфликтовать с MCGS и не рисковать управлением печью.", 9.5, subtext(), Align2::LEFT_TOP);
     label(ui, b(13.08, 366.92), "Драйвер для Adam Highland HCB: HCB Highland USB Driver 64 Bit.\nСтраница загрузки: https://adamequipment.co.uk/support/software-downloads.html", 9.0, subtext(), Align2::LEFT_TOP);
     let _ = button(ui, Rect::from_min_size(b(13.08, 411.54), vec2(px(303.08), px(49.23))), "sd_drv", "Открыть страницу драйвера Adam", false, text(), 10.0);

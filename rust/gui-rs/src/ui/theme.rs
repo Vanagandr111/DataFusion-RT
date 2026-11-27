@@ -140,7 +140,7 @@ pub fn entry(ui: &mut Ui, rect: Rect, buf: &mut String, size: f32) -> egui::Resp
 
 /// Чекбокс в стиле ttk.Checkbutton: квадрат 18x18 + подпись.
 pub fn checkbox(ui: &mut Ui, rect: Rect, on: bool, caption: &str, size: f32) -> bool {
-    let sq = Rect::from_min_size(rect.min, egui::vec2(18.0, 18.0));
+    let sq = Rect::from_min_size(egui::pos2(rect.left() - 18.0, rect.top()), egui::vec2(18.0, 18.0));
     let p = ui.painter();
     p.rect_filled(sq, 3.0, if on { accent() } else { card_alt() });
     p.rect_stroke(
@@ -159,7 +159,7 @@ pub fn checkbox(ui: &mut Ui, rect: Rect, on: bool, caption: &str, size: f32) -> 
         );
     }
     p.text(
-        egui::pos2(sq.right() + 8.0, rect.top()),
+        egui::pos2(rect.left(), rect.top()),
         egui::Align2::LEFT_TOP,
         caption,
         FontId::proportional(size * fk()),
