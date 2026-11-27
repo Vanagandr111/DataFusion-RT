@@ -497,6 +497,7 @@ const SEP_L: egui::Color32 = c(0xD0, 0xD5, 0xDD);
 struct Session {
     name: String,
     records: usize,
+    base_sec: f64, // секунды суток первой точки: по ним ставятся тики оси X
     t: Vec<f64>,   // секунды от начала
     mass: Vec<f64>,
     pv: Vec<f64>,
@@ -563,6 +564,7 @@ fn load_session_from(path: &str) -> Option<Session> {
     Some(Session {
         name: base,
         records: t.len(),
+        base_sec: t0.unwrap_or(0.0),
         t,
         mass,
         pv,
@@ -1822,10 +1824,10 @@ impl App {
         };
 
         // сетка и подписи: шаг тиков как у matplotlib AutoLocator
-        let mass_step = nice_step(m_hi - m_lo, 6);
-        let mut v = (m_lo / mass_step).ceil() * mass_step;
+        let mass_step = nice_step(m_hi - m_lo, 9);
+        let mut v = (m_lo / mass_step).floor() * mass_step;
         let mut guard = 0;
-        while v <= m_hi + 1e-9 && guard < 40 {
+        while v <= (m_hi / mass_step).ceil() * mass_step + 1e-9 && guard < 40 {
             guard += 1;
             let y = ym(v);
             p.line_segment(
@@ -1842,10 +1844,10 @@ impl App {
             );
             v += mass_step;
         }
-        let temp_step = nice_step(t_hi - t_lo, 6);
+        let temp_step = nice_step(t_hi - t_lo, 9);
         let mut tv = (t_lo / temp_step).ceil() * temp_step;
         let mut guard_t = 0;
-        while tv <= t_hi + 1e-9 && guard_t < 40 {
+        while tv <= (t_hi / temp_step).ceil() * temp_step + 1e-9 && guard_t < 40 {
             guard_t += 1;
             let y = yt(tv);
             p.line_segment(
@@ -1872,8 +1874,14 @@ impl App {
             [egui::pos2(ax.left(), ax.bottom()), egui::pos2(ax.right(), ax.bottom())],
             egui::Stroke::new(1.5, egui::Color32::from_rgb(71, 84, 103)),
         );
-        let time_step = nice_time_step(t_ax, 7);
-        let mut tt = 0.0_f64;
+        let time_step = nice_time_step(t_ax, 8);
+        let x_base = s.base_sec;
+        let x_first = if time_step > 0.0 {
+            (x_base / time_step).ceil() * time_step - x_base
+        } else {
+            0.0
+        };
+        let mut tt = x_first;
         let mut guard_x = 0;
         while tt <= t_ax + 1e-9 && guard_x < 60 {
             guard_x += 1;
@@ -2030,7 +2038,9 @@ impl App {
             egui::Align2::CENTER_TOP,
         );
         // метки времени: шаг тот же, что у вертикальной сетки
-        let mut tmark = 0.0_f64;
+        let dump_ticks = std::env::var("FUSION_DUMP_TICKS").is_ok();
+        let mut ticks_log = String::new();
+        let mut tmark = x_first;
         let mut guard_m = 0;
         while tmark <= t_ax + 1e-9 && guard_m < 60 {
             guard_m += 1;
@@ -2042,7 +2052,17 @@ impl App {
                 egui::Color32::from_rgb(78, 90, 108),
                 egui::Align2::CENTER_TOP,
             );
+            ticks_log.push_str(&format!("x {} {:.1}\n", fmt_hms(tmark), tmark));
             tmark += time_step;
+        }
+        if dump_ticks {
+            ticks_log.push_str(&format!(
+                "y {:.2}..{:.2} step {:.2}\n",
+                m_lo, m_hi, mass_step
+            ));
+            ticks_log.push_str(&format!("y2 {:.2}..{:.2} step {:.2}\n", t_lo, t_hi, temp_step));
+            ticks_log.push_str(&format!("xrange {:.1}..{:.1}\n", 0.0, t_ax));
+            let _ = std::fs::write(std::env::temp_dir().join("dfrt_ticks.txt"), ticks_log);
         }
     }
 
@@ -2456,6 +2476,7 @@ impl App {
                 continue;
             }
             let sess = self.sess.get_or_insert_with(|| Session {
+                base_sec: 0.0,
                 name: "Живая сессия".to_string(),
                 records: 0,
                 t: Vec::new(),
