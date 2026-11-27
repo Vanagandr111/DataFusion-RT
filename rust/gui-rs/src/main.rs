@@ -489,6 +489,10 @@ fn TEMP_C() -> egui::Color32 {
     if is_light() { c(0xC2, 0x41, 0x0C) } else { c(0xC5, 0x4B, 0x19) }
 }
 const SV_C: egui::Color32 = c(0xE0, 0x48, 0x38);
+// цвета линий графика: в Python это LIGHT_PLOT для любой темы (plot_styles из config.yaml)
+const PLOT_MASS: egui::Color32 = c(0x0F, 0x76, 0x6E);
+const PLOT_TEMP: egui::Color32 = c(0xC2, 0x41, 0x0C);
+const PLOT_SV: egui::Color32 = c(0xF6, 0xA0, 0x4D);
 const GRID: egui::Color32 = c(0xCB, 0xD5, 0xE1);
 const TICK_L: egui::Color32 = c(0x47, 0x54, 0x67);
 const SEP_L: egui::Color32 = c(0xD0, 0xD5, 0xDD);
@@ -616,6 +620,134 @@ fn nice_time_step(span: f64, target: usize) -> f64 {
         }
     }
     (raw / 604800.0).ceil() * 604800.0
+}
+
+/// Разрывы линии как в plotter.py: только пропуск значения (None -> math.nan).
+/// Пауза записи линию НЕ рвёт: matplotlib соединяет соседние точки через пропуск
+/// времени, это видно на эталоне (плато массы 40 г непрерывно с 02:27 до 03:47).
+fn series_runs(_t: &[f64], v: &[f64]) -> Vec<(usize, usize)> {
+    const MIN_POINTS: usize = 2;
+    let mut runs = Vec::new();
+    let mut start: Option<usize> = None;
+    for i in 0..v.len() {
+        if v[i].is_finite() {
+            if start.is_none() {
+                start = Some(i);
+            }
+        } else if let Some(s) = start.take() {
+            if i.saturating_sub(s) >= MIN_POINTS {
+                runs.push((s, i));
+            }
+        }
+    }
+    if let Some(s) = start {
+        if v.len().saturating_sub(s) >= MIN_POINTS {
+            runs.push((s, v.len()));
+        }
+    }
+    runs
+}
+
+/// Прореживание серии для отрисовки: в каждом бакете берём точку минимума и максимума,
+/// поэтому шум и форма кривой сохраняются, а число вершин остаётся ограниченным.
+#[allow(clippy::too_many_arguments)]
+fn run_points<F, G>(
+    t: &[f64],
+    v: &[f64],
+    a: usize,
+    b: usize,
+    xf: F,
+    yf: G,
+    max_pts: usize,
+) -> Vec<egui::Pos2>
+where
+    F: Fn(f64) -> f32,
+    G: Fn(f64) -> f32,
+{
+    let n = b.saturating_sub(a);
+    if n == 0 {
+        return Vec::new();
+    }
+    if n <= max_pts {
+        return (a..b)
+            .filter(|i| v[*i].is_finite())
+            .map(|i| egui::pos2(xf(t[i]), yf(v[i])))
+            .collect();
+    }
+    let buckets = (max_pts / 2).max(1);
+    let step = (n as f64 / buckets as f64).ceil() as usize;
+    let mut out = Vec::with_capacity(max_pts + 4);
+    let mut i = a;
+    while i < b {
+        let end = (i + step).min(b);
+        let mut lo: Option<usize> = None;
+        let mut hi: Option<usize> = None;
+        for k in i..end {
+            if !v[k].is_finite() {
+                continue;
+            }
+            match lo {
+                None => {
+                    lo = Some(k);
+                    hi = Some(k);
+                }
+                Some(m) => {
+                    if v[k] < v[m] {
+                        lo = Some(k);
+                    }
+                    if v[k] > v[hi.unwrap()] {
+                        hi = Some(k);
+                    }
+                }
+            }
+        }
+        if let (Some(mn), Some(mx)) = (lo, hi) {
+            let (p1, p2) = if mn <= mx { (mn, mx) } else { (mx, mn) };
+            out.push(egui::pos2(xf(t[p1]), yf(v[p1])));
+            if p2 != p1 {
+                out.push(egui::pos2(xf(t[p2]), yf(v[p2])));
+            }
+        }
+        i = end;
+    }
+    out
+}
+
+/// Пунктир по длине пути в экранных пикселях: штрих и пробел чередуются
+/// независимо от того, как отрезок разбит точками данных.
+fn stroke_dashed(p: &egui::Painter, pts: &[egui::Pos2], stroke: egui::Stroke, dash: f32, gap: f32) -> usize {
+    if pts.len() < 2 || dash <= 0.0 || gap < 0.0 {
+        return 0;
+    }
+    let mut drawn = 0usize;
+    let mut on = true;
+    let mut left = dash;
+    for w in pts.windows(2) {
+        let a = w[0];
+        let b = w[1];
+        let mut seg = (b - a).length();
+        if !seg.is_finite() || seg <= 0.0 {
+            continue;
+        }
+        let dir = (b - a) / seg;
+        let mut pos = a;
+        while seg > 1e-4 {
+            let take = left.min(seg);
+            let next = pos + dir * take;
+            if on {
+                p.line_segment([pos, next], stroke);
+                drawn += 1;
+            }
+            pos = next;
+            seg -= take;
+            left -= take;
+            if left <= 1e-3 {
+                on = !on;
+                left = if on { dash } else { gap };
+            }
+        }
+    }
+    drawn
 }
 
 fn fmt_tick(value: f64, step: f64) -> String {
@@ -942,6 +1074,18 @@ fn label(
         egui::FontId::proportional(fs * fk()),
         color,
     );
+}
+
+/// Прямоугольник, который займёт текст: нужен для автопроверки пересечений.
+fn lrect(ui: &egui::Ui, pos: egui::Pos2, text: &str, fs: f32, align: egui::Align2) -> egui::Rect {
+    let galley = ui.ctx().fonts_mut(|f| {
+        f.layout_no_wrap(
+            text.to_owned(),
+            egui::FontId::proportional(fs * fk()),
+            egui::Color32::BLACK,
+        )
+    });
+    align.anchor_size(pos, galley.size())
 }
 
 fn label_bold(
@@ -1765,11 +1909,14 @@ impl App {
     fn draw_plot(&self, ui: &egui::Ui, r: egui::Rect) {
         let p = ui.painter();
         p.rect_filled(r, 0.0, egui::Color32::WHITE);
+        let dump_ticks = std::env::var("FUSION_DUMP_TICKS").is_ok();
+        let mut boxes: Vec<(String, egui::Rect)> = Vec::new();
 
         // область осей (замеры: левый край x=163 при белом от x=25)
+        // отступы как в matplotlib subplots_adjust: место под заголовок, тики и подписи осей
         let ax = egui::Rect::from_min_max(
-            egui::pos2(r.left() + 138.0, r.top() + 28.0),
-            egui::pos2(r.right() - 34.0, r.bottom() - 43.0),
+            egui::pos2(r.left() + 116.0, r.top() + 48.0),
+            egui::pos2(r.right() - 92.0, r.bottom() - 78.0),
         );
 
         let Some(s) = &self.sess else {
@@ -1825,15 +1972,21 @@ impl App {
 
         // сетка и подписи: шаг тиков как у matplotlib AutoLocator
         let mass_step = nice_step(m_hi - m_lo, 9);
-        let mut v = (m_lo / mass_step).floor() * mass_step;
+        let mut v = (m_lo / mass_step).ceil() * mass_step;
         let mut guard = 0;
-        while v <= (m_hi / mass_step).ceil() * mass_step + 1e-9 && guard < 40 {
+        while v <= m_hi + 1e-9 && guard < 40 {
             guard += 1;
             let y = ym(v);
             p.line_segment(
                 [egui::pos2(ax.left(), y), egui::pos2(ax.right(), y)],
                 egui::Stroke::new(1.0, GRID),
             );
+            if dump_ticks {
+                boxes.push((
+                    format!("ytick {}", fmt_tick(v, mass_step)),
+                    lrect(ui, egui::pos2(ax.left() - 6.0, y), &fmt_tick(v, mass_step), 12.0, egui::Align2::RIGHT_CENTER),
+                ));
+            }
             label(
                 ui,
                 egui::pos2(ax.left() - 6.0, y),
@@ -1847,13 +2000,19 @@ impl App {
         let temp_step = nice_step(t_hi - t_lo, 9);
         let mut tv = (t_lo / temp_step).ceil() * temp_step;
         let mut guard_t = 0;
-        while tv <= (t_hi / temp_step).ceil() * temp_step + 1e-9 && guard_t < 40 {
+        while tv <= t_hi + 1e-9 && guard_t < 40 {
             guard_t += 1;
             let y = yt(tv);
             p.line_segment(
                 [egui::pos2(ax.left(), y), egui::pos2(ax.right(), y)],
                 egui::Stroke::new(1.0, GRID),
             );
+            if dump_ticks {
+                boxes.push((
+                    format!("ytick2 {}", fmt_tick(tv, temp_step)),
+                    lrect(ui, egui::pos2(ax.right() + 6.0, y), &fmt_tick(tv, temp_step), 12.0, egui::Align2::LEFT_CENTER),
+                ));
+            }
             label(
                 ui,
                 egui::pos2(ax.right() + 6.0, y),
@@ -1886,57 +2045,71 @@ impl App {
         while tt <= t_ax + 1e-9 && guard_x < 60 {
             guard_x += 1;
             let x = xf(tt);
-            p.line_segment(
-                [egui::pos2(x, ax.top()), egui::pos2(x, ax.bottom())],
-                egui::Stroke::new(1.0, GRID),
-            );
+            if x >= ax.left() - 0.5 && x <= ax.right() + 0.5 {
+                p.line_segment(
+                    [egui::pos2(x, ax.top()), egui::pos2(x, ax.bottom())],
+                    egui::Stroke::new(1.0, GRID),
+                );
+            }
+            tt += time_step;
         }
 
-        // --- данные: температура ---
-        let step = (s.t.len() / 1600).max(1);
-        let mut temp_pts = Vec::with_capacity(s.t.len() / step + 2);
-        let mut sv_pts = Vec::new();
-        for i in (0..s.t.len()).step_by(step) {
-            if s.pv[i].is_finite() {
-                temp_pts.push(egui::pos2(xf(s.t[i]), yt(s.pv[i])));
+        // --- данные: температуры (разрыв по NaN и по пропуску времени > 90 с) ---
+        let series: [(&[f64], egui::Color32, f32); 2] =
+            [(&s.sv, PLOT_SV, 2.0_f32), (&s.pv, PLOT_TEMP, 2.4_f32)];
+        for (vals, color, width) in series {
+            for (a, b) in series_runs(&s.t, vals) {
+                let pts = run_points(&s.t, vals, a, b, xf, yt, 20000);
+                if pts.len() > 1 {
+                    p.add(egui::Shape::line(pts, egui::Stroke::new(width, color)));
+                }
             }
-            if s.sv[i].is_finite() {
-                sv_pts.push(egui::pos2(xf(s.t[i]), yt(s.sv[i])));
-            }
-        }
-        if sv_pts.len() > 1 {
-            p.add(egui::Shape::line(sv_pts, egui::Stroke::new(2.0, SV_C)));
-        }
-        if temp_pts.len() > 1 {
-            p.add(egui::Shape::line(temp_pts, egui::Stroke::new(2.4, TEMP_C())));
         }
 
-        // --- данные: масса (пунктир) ---
-        let mut prev: Option<egui::Pos2> = None;
-        let mut dash = true;
-        let mut acc = 0.0_f32;
-        for i in (0..s.t.len()).step_by(step) {
-            let v = s.mass[i];
-            if !v.is_finite() {
-                prev = None;
-                continue;
+        // --- данные: масса, пунктир по длине пути (штрих 6 px, пробел 4 px) ---
+        let mut mass_pts_total = 0usize;
+        let mut mass_dashes_total = 0usize;
+        let mut mass_last = egui::pos2(0.0, 0.0);
+        let mut mass_y_min = f32::MAX;
+        let mut mass_y_max = f32::MIN;
+        let mut mass_far_pts = 0usize;
+        let mut mass_nan_pts = 0usize;
+        let mut mass_far_last = egui::pos2(0.0, 0.0);
+        for (a, b) in series_runs(&s.t, &s.mass) {
+            let pts = run_points(&s.t, &s.mass, a, b, xf, ym, 20000);
+            mass_pts_total += pts.len();
+            if let Some(last) = pts.last() {
+                mass_last = *last;
             }
-            let pt = egui::pos2(xf(s.t[i]), ym(v));
-            if let Some(pr) = prev {
-                let seg_len = (pt - pr).length();
-                acc += seg_len;
-                if dash {
-                    p.line_segment([pr, pt], egui::Stroke::new(2.4, MASS_C()));
+            for q in &pts {
+                if !q.x.is_finite() || !q.y.is_finite() {
+                    mass_nan_pts += 1;
+                    continue;
                 }
-                if acc >= 6.0 {
-                    dash = !dash;
-                    acc = 0.0;
+                mass_y_min = mass_y_min.min(q.y);
+                mass_y_max = mass_y_max.max(q.y);
+                if q.x > 1150.0 {
+                    mass_far_pts += 1;
+                    mass_far_last = *q;
                 }
             }
-            prev = Some(pt);
+            if pts.len() > 1 {
+                mass_dashes_total +=
+                    stroke_dashed(p, &pts, egui::Stroke::new(2.4, PLOT_MASS), 6.0, 4.0);
+            }
         }
 
         // --- заголовок ---
+        if dump_ticks {
+            let gallery = lrect(
+                ui,
+                egui::pos2(r.center().x, r.top() + 6.0),
+                "Общий график измерений",
+                21.0,
+                egui::Align2::CENTER_TOP,
+            );
+            boxes.push(("title".to_string(), gallery));
+        }
         label_bold(
             ui,
             egui::pos2(r.center().x, r.top() + 6.0),
@@ -1952,9 +2125,9 @@ impl App {
         let last_s = s.sv.iter().rev().find(|v| v.is_finite()).copied().unwrap_or(0.0);
         // ширина бокса считается по самой длинной строке, чтобы текст не вылетал
         let rows: [(String, egui::Color32); 3] = [
-            (format!("Масса: {last_m:.3} г"), MASS_C()),
-            (format!("t Камера PV: {last_p:.1} °C"), TEMP_C()),
-            (format!("Термопара: {last_s:.1} °C"), SV_C),
+            (format!("Масса: {last_m:.3} г"), PLOT_MASS),
+            (format!("t Камера PV: {last_p:.1} °C"), PLOT_TEMP),
+            (format!("Термопара: {last_s:.1} °C"), PLOT_SV),
         ];
         let txt_w = rows
             .iter()
@@ -1983,6 +2156,9 @@ impl App {
             egui::Stroke::new(1.0, egui::Color32::from_rgb(208, 213, 221)),
             egui::StrokeKind::Inside,
         );
+        if dump_ticks {
+            boxes.push(("legend".to_string(), lg));
+        }
         for (i, (txt, color)) in rows.iter().enumerate() {
             let y = lg.top() + 1.0 + i as f32 * 21.0;
             // образец линии: штрихи, как в оригинале
@@ -2015,6 +2191,20 @@ impl App {
 
         // --- подписи осей ---
         // orig: центр подписи (1718, 578) в скрине — подогнано по замеру
+        if dump_ticks {
+            let b = lrect(
+                ui,
+                egui::pos2(0.0, 0.0),
+                "Масса (г)",
+                14.5,
+                egui::Align2::LEFT_TOP,
+            );
+            let c = egui::pos2(ax.left() - 92.0, ax.center().y - 32.0);
+            boxes.push((
+                "ylabel".to_string(),
+                egui::Rect::from_center_size(c, egui::vec2(b.height(), b.width())),
+            ));
+        }
         vtext(
             ui,
             egui::pos2(ax.left() - 92.0, ax.center().y - 32.0),
@@ -2022,16 +2212,36 @@ impl App {
             14.5,
             MASS_C(),
         );
+        if dump_ticks {
+            let b = lrect(
+                ui,
+                egui::pos2(0.0, 0.0),
+                "Температура (°C)",
+                14.5,
+                egui::Align2::LEFT_TOP,
+            );
+            let c = egui::pos2(ax.right() + 64.0, ax.center().y - 46.0);
+            boxes.push((
+                "ylabel2".to_string(),
+                egui::Rect::from_center_size(c, egui::vec2(b.height(), b.width())),
+            ));
+        }
         vtext(
             ui,
-            egui::pos2(ax.right() + 26.0, ax.center().y - 46.0),
+            egui::pos2(ax.right() + 64.0, ax.center().y - 46.0),
             "Температура (°C)",
             14.5,
             TEMP_C(),
         );
+        if dump_ticks {
+            boxes.push((
+                "xlabel".to_string(),
+                lrect(ui, egui::pos2(ax.center().x, ax.bottom() + 30.0), "Время", 12.5, egui::Align2::CENTER_TOP),
+            ));
+        }
         label(
             ui,
-            egui::pos2(r.center().x - 8.0, r.bottom() - 35.0),
+            egui::pos2(ax.center().x, ax.bottom() + 30.0),
             "Время",
             12.5,
             egui::Color32::from_rgb(78, 90, 108),
@@ -2044,15 +2254,24 @@ impl App {
         let mut guard_m = 0;
         while tmark <= t_ax + 1e-9 && guard_m < 60 {
             guard_m += 1;
-            label(
-                ui,
-                egui::pos2(xf(tmark), ax.bottom() + 2.0),
-                &fmt_hms(tmark),
-                12.0,
-                egui::Color32::from_rgb(78, 90, 108),
-                egui::Align2::CENTER_TOP,
-            );
-            ticks_log.push_str(&format!("x {} {:.1}\n", fmt_hms(tmark), tmark));
+            let x = xf(tmark);
+            if x >= ax.left() - 0.5 && x <= ax.right() + 0.5 {
+                if dump_ticks {
+                    boxes.push((
+                        format!("xtick {}", fmt_hms(tmark)),
+                        lrect(ui, egui::pos2(x, ax.bottom() + 6.0), &fmt_hms(tmark), 12.0, egui::Align2::CENTER_TOP),
+                    ));
+                }
+                label(
+                    ui,
+                    egui::pos2(x, ax.bottom() + 6.0),
+                    &fmt_hms(tmark),
+                    12.0,
+                    egui::Color32::from_rgb(78, 90, 108),
+                    egui::Align2::CENTER_TOP,
+                );
+                ticks_log.push_str(&format!("x {} {:.1}\n", fmt_hms(tmark), tmark));
+            }
             tmark += time_step;
         }
         if dump_ticks {
@@ -2062,6 +2281,51 @@ impl App {
             ));
             ticks_log.push_str(&format!("y2 {:.2}..{:.2} step {:.2}\n", t_lo, t_hi, temp_step));
             ticks_log.push_str(&format!("xrange {:.1}..{:.1}\n", 0.0, t_ax));
+            ticks_log.push_str(&format!(
+                "runs mass {} pv {} sv {}\n",
+                series_runs(&s.t, &s.mass).len(),
+                series_runs(&s.t, &s.pv).len(),
+                series_runs(&s.t, &s.sv).len()
+            ));
+            ticks_log.push_str(&format!("points {}\n", s.t.len()));
+            ticks_log.push_str(&format!(
+                "mlo {:.4} mhi {:.4} ym40 {:.1} ym45 {:.1}\n",
+                m_lo, m_hi, ym(40.0), ym(45.0)
+            ));
+            ticks_log.push_str(&format!(
+                "massy {:.1}..{:.1} farpts {} nanpts {} farlast {:.1},{:.1}\n",
+                mass_y_min, mass_y_max, mass_far_pts, mass_nan_pts, mass_far_last.x, mass_far_last.y
+            ));
+            ticks_log.push_str(&format!(
+                "massdraw pts {} dashes {} last {:.1} {:.1} ax {:.1}..{:.1}\n",
+                mass_pts_total, mass_dashes_total, mass_last.x, mass_last.y, ax.left(), ax.right()
+            ));
+            ticks_log.push_str(&format!(
+                "finite mass {} pv {} sv {}\n",
+                s.mass.iter().filter(|v| v.is_finite()).count(),
+                s.pv.iter().filter(|v| v.is_finite()).count(),
+                s.sv.iter().filter(|v| v.is_finite()).count()
+            ));
+            for (a, b) in series_runs(&s.t, &s.mass) {
+                ticks_log.push_str(&format!(
+                    "massrun {} {} t {:.1}..{:.1} mass {:.3}..{:.3}\n",
+                    a, b, s.t[a], s.t[b - 1], s.mass[a], s.mass[b - 1]
+                ));
+            }
+            ticks_log.push_str(&format!(
+                "axes {:.1} {:.1} {:.1} {:.1}\n",
+                ax.left(), ax.top(), ax.right(), ax.bottom()
+            ));
+            ticks_log.push_str(&format!(
+                "card {:.1} {:.1} {:.1} {:.1}\n",
+                r.left(), r.top(), r.right(), r.bottom()
+            ));
+            for (name, b) in &boxes {
+                ticks_log.push_str(&format!(
+                    "rect|{}|{:.1}|{:.1}|{:.1}|{:.1}\n",
+                    name, b.left(), b.top(), b.right(), b.bottom()
+                ));
+            }
             let _ = std::fs::write(std::env::temp_dir().join("dfrt_ticks.txt"), ticks_log);
         }
     }
