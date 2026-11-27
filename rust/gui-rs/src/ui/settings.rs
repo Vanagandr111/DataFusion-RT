@@ -226,10 +226,29 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
         st.saved = ok;
         st.save_failed = !ok;
     }
-    if button(ui, r_save, "s_save", "Сохранить", false, text(), 10.5) {
-        let ok = save_config(&st.port_scale, &st.port_furnace, st.test_mode);
-        st.saved = ok;
-        st.save_failed = !ok;
+    {
+        // вид disabled, как в оригинале: приглушённая тёмно-бирюзовая заливка
+        let p = ui.painter();
+        p.rect_filled(r_save, 3.0, c(0x23, 0x4A, 0x49));
+        p.rect_stroke(
+            r_save,
+            3.0,
+            egui::Stroke::new(1.0, c(0x2E, 0x5F, 0x5C)),
+            egui::StrokeKind::Inside,
+        );
+        p.text(
+            r_save.center(),
+            Align2::CENTER_CENTER,
+            "Сохранить",
+            egui::FontId::proportional(10.5 * fk()),
+            c(0x4B, 0x5E, 0x6C),
+        );
+        let r = ui.interact(r_save, egui::Id::new("s_save"), egui::Sense::click());
+        if r.clicked() {
+            let ok = save_config(&st.port_scale, &st.port_furnace, st.test_mode);
+            st.saved = ok;
+            st.save_failed = !ok;
+        }
     }
     if button(ui, Rect::from_min_size(hc + vec2(2.0 * (cw + gap), 0.0), vec2(cw, bh)), "s_exit", "Выход", false, text(), 10.5) {
         close = true;
