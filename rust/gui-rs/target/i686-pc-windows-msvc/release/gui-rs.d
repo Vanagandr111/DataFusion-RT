@@ -1,1 +1,0 @@
-D:\projects\labforge-rust\rust\gui-rs\target\i686-pc-windows-msvc\release\gui-rs.exe: D:\projects\labforge-rust\rust\gui-rs\src\main.rs D:\projects\labforge-rust\rust\gui-rs\src\ui\mod.rs D:\projects\labforge-rust\rust\gui-rs\src\ui\scale.rs D:\projects\labforge-rust\rust\gui-rs\src\ui\settings.rs D:\projects\labforge-rust\rust\gui-rs\src\ui\theme.rs
