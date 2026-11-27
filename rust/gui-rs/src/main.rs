@@ -612,6 +612,17 @@ struct App {
     scale_x: String,
     scale_y: String,
     scale_h: String,
+    // живой сбор с приборов
+    acq: Option<devices_rs::Acquisition>,
+    acq_rx: Option<std::sync::mpsc::Receiver<devices_rs::Sample>>,
+    collecting: bool,
+    paused: bool,
+    live_mass: Option<f64>,
+    live_pv: Option<f64>,
+    live_sv: Option<f64>,
+    live_scale_ok: bool,
+    live_furnace_ok: bool,
+    live_samples: usize,
 }
 
 const NAV: [(&str, bool); 8] = [
@@ -747,6 +758,16 @@ impl App {
             scale_x: "10".to_string(),
             scale_y: "1".to_string(),
             scale_h: "1".to_string(),
+            acq: None,
+            acq_rx: None,
+            collecting: false,
+            paused: false,
+            live_mass: None,
+            live_pv: None,
+            live_sv: None,
+            live_scale_ok: false,
+            live_furnace_ok: false,
+            live_samples: 0,
         };
         // отладка скриншотов: FUSION_MODAL=help|tools|about открывает модалку при старте
         if let Ok(k) = std::env::var("FUSION_MODAL") {
@@ -766,6 +787,19 @@ impl App {
                     app.tools_tab = n;
                 }
             }
+        }
+        // проверка без кликов: FUSION_AUTOSTART=1 сразу запускает сбор
+        if std::env::var("FUSION_AUTOSTART").ok().as_deref() == Some("1") {
+            if let Ok(t) = std::env::var("FUSION_TESTMODE") {
+                app.test_mode = t == "1";
+            }
+            if let Ok(p) = std::env::var("FUSION_SCALE_PORT") {
+                app.port_scale = p;
+            }
+            if let Ok(p) = std::env::var("FUSION_FURNACE_PORT") {
+                app.port_furnace = p;
+            }
+            app.start_collection();
         }
         app
     }
@@ -909,6 +943,10 @@ fn vtext_f(
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.collecting {
+            self.poll_samples();
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
         let rect = ui.max_rect();
         let w = rect.width();
         let _h = rect.height();
@@ -1169,18 +1207,57 @@ impl eframe::App for App {
 
         // ---------- статус-карточки ----------
         let card_w = (w - 36.0 - 40.0) / 5.0;
-        let cards: [(&str, &str, &str, &str, egui::Color32); 5] = [
-            (
-                "Масса",
-                "--",
-                "g",
-                "Ожидание данных",
-                ACCENT(),
-            ),
-            ("t Камера PV", "--", "°C", "Камера", HEAT()),
-            ("Термопара SV", "--", "°C", "Термопара", WARNING()),
-            ("Статус", "Ожидание", "", "Нажмите «Старт»", ACCENT()),
-            ("Время", "--:--", "", "Текущее: --", GREY),
+        let mass_txt = match self.live_mass {
+            Some(v) => format!("{v:.3}"),
+            None => "--".to_string(),
+        };
+        let pv_txt = match self.live_pv {
+            Some(v) => format!("{v:.1}"),
+            None => "--".to_string(),
+        };
+        let sv_txt = match self.live_sv {
+            Some(v) => format!("{v:.1}"),
+            None => "--".to_string(),
+        };
+        let scale_note = if !self.collecting {
+            "Ожидание данных".to_string()
+        } else if self.live_scale_ok {
+            "Весы подключены".to_string()
+        } else {
+            format!("Весы: нет связи ({})", self.port_scale)
+        };
+        let furnace_note = if !self.collecting {
+            "Камера".to_string()
+        } else if self.live_furnace_ok {
+            "Печь подключена".to_string()
+        } else {
+            format!("Печь: нет связи ({})", self.port_furnace)
+        };
+        let status_big = if !self.collecting {
+            "Ожидание".to_string()
+        } else if self.paused {
+            "Пауза".to_string()
+        } else {
+            "Идёт сбор".to_string()
+        };
+        let status_note = if !self.collecting {
+            "Нажмите «Старт»".to_string()
+        } else {
+            format!("Отсчётов: {}", self.live_samples)
+        };
+        let time_txt = match self.sess.as_ref().and_then(|s| s.t.last().copied()) {
+            Some(t) => {
+                let total = t.max(0.0) as u64;
+                format!("{:02}:{:02}", total / 60, total % 60)
+            }
+            None => "--:--".to_string(),
+        };
+        let cards: [(&str, String, &str, String, egui::Color32); 5] = [
+            ("Масса", mass_txt, "g", scale_note, ACCENT()),
+            ("t Камера PV", pv_txt, "°C", furnace_note.clone(), HEAT()),
+            ("Термопара SV", sv_txt, "°C", furnace_note.clone(), WARNING()),
+            ("Статус", status_big, "", status_note, ACCENT()),
+            ("Время", time_txt, "", "Текущее: --".to_string(), GREY),
         ];
         let xs = [19.0, 526.0, 1033.0, 1540.0, 2047.0];
         let ws = [494.0, 494.0, 494.0, 494.0, 494.0];
@@ -1217,7 +1294,7 @@ impl eframe::App for App {
             label(
                 ui,
                 egui::pos2(r.left() + 25.0, r.top() + vy),
-                big,
+                big.as_str(),
                 big_fs,
                 TEXT(),
                 egui::Align2::LEFT_TOP,
@@ -1290,7 +1367,7 @@ impl eframe::App for App {
                 (1699.0, 418.0),
                 (2128.0, 418.0),
             ][i];
-            button(
+            let clicked = button(
                 ui,
                 egui::Rect::from_min_size(
                     egui::pos2(rect.left() + bx * sx, controls_top),
@@ -1302,6 +1379,26 @@ impl eframe::App for App {
                 *txt,
                 12.5,
             );
+            if clicked {
+                match i {
+                    0 => self.start_collection(),
+                    1 => self.stop_collection(),
+                    2 => {
+                        if self.collecting {
+                            self.paused = !self.paused;
+                        }
+                    }
+                    3 => {
+                        self.stop_collection();
+                        self.sess = None;
+                        self.live_mass = None;
+                        self.live_pv = None;
+                        self.live_sv = None;
+                        self.live_samples = 0;
+                    }
+                    _ => {}
+                }
+            }
         }
         // выпадающие меню и модалки — самый верхний слой (после всех карточек)
         self.draw_menus(ui, rect);
@@ -2200,6 +2297,79 @@ impl App {
     }
 
     // ============ выпадающие меню (стиль tk: светлое240,240,240) ============
+    fn start_collection(&mut self) {
+        if self.acq.is_some() {
+            return;
+        }
+        let (tx, rx) = devices_rs::sample_channel();
+        let cfg = devices_rs::AcquisitionConfig {
+            poll_interval_sec: 1.0,
+            test_mode: self.test_mode,
+            scale: devices_rs::ScaleConfig {
+                enabled: true,
+                port: self.port_scale.clone(),
+                ..Default::default()
+            },
+            furnace: devices_rs::FurnaceConfig {
+                enabled: true,
+                port: self.port_furnace.clone(),
+                ..Default::default()
+            },
+        };
+        self.acq = Some(devices_rs::Acquisition::start(cfg, tx));
+        self.acq_rx = Some(rx);
+        self.collecting = true;
+        self.paused = false;
+        self.live_samples = 0;
+        self.live_mass = None;
+        self.live_pv = None;
+        self.live_sv = None;
+    }
+
+    fn stop_collection(&mut self) {
+        if let Some(mut acq) = self.acq.take() {
+            acq.stop();
+        }
+        self.acq_rx = None;
+        self.collecting = false;
+    }
+
+    fn poll_samples(&mut self) {
+        let mut got: Vec<devices_rs::Sample> = Vec::new();
+        if let Some(rx) = self.acq_rx.as_ref() {
+            while let Ok(sample) = rx.try_recv() {
+                got.push(sample);
+            }
+        }
+        if got.is_empty() {
+            return;
+        }
+        for sample in &got {
+            self.live_mass = sample.mass.or(self.live_mass);
+            self.live_pv = sample.pv.or(self.live_pv);
+            self.live_sv = sample.sv.or(self.live_sv);
+            self.live_scale_ok = sample.scale_connected;
+            self.live_furnace_ok = sample.furnace_connected;
+            if self.paused {
+                continue;
+            }
+            let sess = self.sess.get_or_insert_with(|| Session {
+                name: "Живая сессия".to_string(),
+                records: 0,
+                t: Vec::new(),
+                mass: Vec::new(),
+                pv: Vec::new(),
+                sv: Vec::new(),
+            });
+            sess.t.push(sample.t);
+            sess.mass.push(sample.mass.unwrap_or(f64::NAN));
+            sess.pv.push(sample.pv.unwrap_or(f64::NAN));
+            sess.sv.push(sample.sv.unwrap_or(f64::NAN));
+            sess.records += 1;
+        }
+        self.live_samples += got.len();
+    }
+
     fn draw_menus(&mut self, ui: &egui::Ui, rect: egui::Rect) {
         let Some(kind) = self.menu else { return };
         let hist = self.hist.clone();
