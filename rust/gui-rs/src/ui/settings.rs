@@ -211,20 +211,20 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
 
     // ---------- полоса вкладок ----------
     let nb = Rect::from_min_size(o + vec2(px(15.38), px(333.85)), vec2(px(1386.92), px(407.69)));
-    let tab_h = px(53.85);
+    let tab_h = px(47.69);
     ui.painter().rect_filled(nb, 0.0, c(0x0B, 0x11, 0x17));
     ui.painter().rect_stroke(nb, 0.0, egui::Stroke::new(1.0, c(0xEE, 0xEB, 0xE7)), egui::StrokeKind::Inside);
     let tws = [126.15, 76.15, 75.38, 137.69, 121.54];
     let mut tx = nb.left() + px(6.15);
     for (i, name) in TABS.iter().enumerate() {
         let tw = px(tws[i]);
-        let r = Rect::from_min_size(egui::pos2(tx, nb.top() + 1.0), vec2(tw, tab_h - 1.0));
+        let r = Rect::from_min_size(egui::pos2(tx, nb.top() + px(6.15)), vec2(tw, tab_h));
         let on = st.tab == i;
         let rad = egui::CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 };
         let p = ui.painter();
         p.rect_filled(r, rad, if on { accent() } else { c(0x1C, 0x27, 0x33) });
         p.rect_stroke(r, rad, egui::Stroke::new(1.0, if on { accent() } else { border() }), egui::StrokeKind::Inside);
-        p.text(r.center(), Align2::CENTER_CENTER, *name, egui::FontId::new(10.5 * fk(), egui::FontFamily::Name("ss".into())), if on { dark_on() } else { text() });
+        p.text(r.center(), Align2::CENTER_CENTER, *name, egui::FontId::new(14.0 * fk(), egui::FontFamily::Name("ss".into())), if on { dark_on() } else { text() });
         if ui.interact(r, ui.scope_id().with(format!("stab{i}")), egui::Sense::click()).clicked() {
             st.tab = i;
         }
@@ -233,7 +233,7 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
 
     // ---------- контейнер активной вкладки: рамка + ScrollArea ----------
     let cont = Rect::from_min_max(
-        egui::pos2(nb.left() + px(1.54), nb.top() + tab_h),
+        egui::pos2(nb.left() + px(1.54), nb.top() + px(6.15) + tab_h),
         egui::pos2(nb.right() - px(1.54), nb.bottom()),
     );
     ui.painter().rect_stroke(cont, 0.0, egui::Stroke::new(1.0, c(0xEE, 0xEB, 0xE7)), egui::StrokeKind::Inside);
@@ -273,7 +273,10 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
 /// Карточка «Устройства»: LabelFrame с серой рамкой, заголовок внутри, три колонки в строке.
 fn devices_tab(ui: &mut Ui, area: Rect, st: &mut SettingsState) {
     let px = |v: f32| v * SC;
-    let lf = Rect::from_min_size(area.min + vec2(px(9.23), px(9.23)), vec2(px(1352.31), px(723.85)));
+    let lf = Rect::from_min_size(
+        area.min + vec2(px(9.23), px(9.23)),
+        vec2(px(1352.31), px(723.85)),
+    );
     ui.painter().rect_filled(lf, 2.0, card());
     ui.painter().rect_stroke(lf, 2.0, egui::Stroke::new(1.0, c(0x4A, 0x5A, 0x6C)), egui::StrokeKind::Inside);
     // заголовок рамки «Устройства» на линии рамки
