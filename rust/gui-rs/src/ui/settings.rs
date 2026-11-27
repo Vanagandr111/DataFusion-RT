@@ -139,17 +139,17 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
     gear(ui, o + vec2(px(36.0), px(31.0)), px(7.5), text());
     label_semi(
         ui,
-        o + vec2(px(50.0), px(21.0)),
+        o + vec2(px(52.0), px(24.0)),
         "Параметры подключения и оформления",
-        17.0,
+        19.0,
         text(),
         Align2::LEFT_TOP,
     );
     label(
         ui,
-        o + vec2(px(26.92), px(58.46)),
+        o + vec2(px(26.92), px(62.0)),
         "Выберите порты, проверьте связь с приборами, настройте тестовый режим и оформление интерфейса.",
-        10.5,
+        12.5,
         text(),
         Align2::LEFT_TOP,
     );
@@ -286,12 +286,12 @@ fn devices_tab(ui: &mut Ui, area: Rect, st: &mut SettingsState) {
     label(ui, b(13.08, 72.31), "Порт весов", 13.0, text(), Align2::LEFT_TOP);
     let r1 = Rect::from_min_size(b(114.62, 44.62), vec2(px(710.0), px(38.46)));
     combo(ui, r1, &mut st.port_scale);
-    label_wrap(ui, b(810.77, 37.69), DEVICES[0].0, 12.5, subtext(), px(528.46));
+    label_wrap(ui, b(791.54, 40.0), DEVICES[0].0, 14.5, subtext(), px(560.0));
     // строка 2
     label(ui, b(13.08, 140.77), "Порт печи", 13.0, text(), Align2::LEFT_TOP);
     let r2 = Rect::from_min_size(b(114.62, 113.08), vec2(px(710.0), px(38.46)));
     combo_ph(ui, r2, &mut st.port_furnace, "COM11");
-    label_wrap(ui, b(810.77, 117.69), DEVICES[1].0, 12.5, subtext(), px(528.46));
+    label_wrap(ui, b(791.54, 120.0), DEVICES[1].0, 14.5, subtext(), px(560.0));
     // чекбокс + подзаголовок
     let cb = Rect::from_min_size(b(13.08, 180.0), vec2(px(16.0), px(16.0)));
     checkbox(ui, cb, true, "Автопоиск COM-портов при запуске", 12.0);
