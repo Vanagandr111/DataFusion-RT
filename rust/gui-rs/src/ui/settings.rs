@@ -196,7 +196,7 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
     // нижний ряд: кол.2 — чекбокс по левому краю, кол.3 — плашка ровно на 1/3, текст слева
     let y2 = hc.y + bh + px(10.0);
     let cb = Rect::from_min_size(egui::pos2(hc.x + cw + gap, y2), vec2(px(16.0), px(16.0)));
-    checkbox(ui, cb, true, "Автосохранение", 10.0);
+    checkbox(ui, cb, false, "Автосохранение", 10.0);
     let pl = Rect::from_min_size(egui::pos2(hc.x + 2.0 * (cw + gap), y2 - px(3.0)), vec2(cw, px(30.0)));
     ui.painter().rect_filled(pl, 3.0, accent());
     label(ui, egui::pos2(pl.left() + px(10.0), pl.center().y), "Автосохранение включено", 10.0, dark_on(), Align2::LEFT_CENTER);
@@ -273,7 +273,7 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
 /// Карточка «Устройства»: LabelFrame с серой рамкой, заголовок внутри, три колонки в строке.
 fn devices_tab(ui: &mut Ui, area: Rect, st: &mut SettingsState) {
     let px = |v: f32| v * SC;
-    let lf = Rect::from_min_size(area.min + vec2(px(2.0), px(2.0)), vec2(px(1363.85), px(728.0)));
+    let lf = Rect::from_min_size(area.min + vec2(px(9.23), px(9.23)), vec2(px(1352.31), px(723.85)));
     ui.painter().rect_filled(lf, 2.0, card());
     ui.painter().rect_stroke(lf, 2.0, egui::Stroke::new(1.0, c(0x4A, 0x5A, 0x6C)), egui::StrokeKind::Inside);
     // заголовок рамки «Устройства» на линии рамки
@@ -284,12 +284,12 @@ fn devices_tab(ui: &mut Ui, area: Rect, st: &mut SettingsState) {
 
     // строка 1: лейбл | ComboBox | пояснение
     label(ui, b(13.08, 72.31), "Порт весов", 13.0, text(), Align2::LEFT_TOP);
-    let r1 = Rect::from_min_size(b(114.62, 44.62), vec2(px(710.0), px(34.0)));
+    let r1 = Rect::from_min_size(b(114.62, 44.62), vec2(px(710.0), px(38.46)));
     combo(ui, r1, &mut st.port_scale);
     label_wrap(ui, b(810.77, 37.69), DEVICES[0].0, 12.5, subtext(), px(528.46));
     // строка 2
     label(ui, b(13.08, 140.77), "Порт печи", 13.0, text(), Align2::LEFT_TOP);
-    let r2 = Rect::from_min_size(b(114.62, 113.08), vec2(px(710.0), px(34.0)));
+    let r2 = Rect::from_min_size(b(114.62, 113.08), vec2(px(710.0), px(38.46)));
     combo_ph(ui, r2, &mut st.port_furnace, "COM11");
     label_wrap(ui, b(810.77, 117.69), DEVICES[1].0, 12.5, subtext(), px(528.46));
     // чекбокс + подзаголовок
@@ -367,7 +367,7 @@ fn form_tab(ui: &mut Ui, area: Rect, rows: &[Row], wide: bool) {
         let y = 56.92 + 76.15 * i as f32;
         let yy = area.min.y + px(y);
         label(ui, egui::pos2(area.min.x + px(13.08), yy), r.label, 10.5, text(), Align2::LEFT_TOP);
-        let cr = Rect::from_min_size(egui::pos2(area.min.x + px(cx), area.min.y + px(y - 6.15)), vec2(px(210.0), px(34.0)));
+        let cr = Rect::from_min_size(egui::pos2(area.min.x + px(cx), area.min.y + px(y - 6.15)), vec2(px(210.0), px(38.46)));
         if r.check {
             let c = Rect::from_min_size(egui::pos2(cr.left(), area.min.y + px(y)), vec2(px(16.0), px(16.0)));
             checkbox(ui, c, true, "", 10.0);
