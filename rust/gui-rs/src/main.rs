@@ -2545,7 +2545,10 @@ impl App {
                     tab: self.set_tab,
                     saved: false,
                     save_failed: false,
-                    scroll: 0.0,
+                    scroll: std::env::var("FUSION_SETTINGS_SCROLL")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0.0),
                 };
                 if ui::settings::draw(ui, panel, &mut s) {
                     self.modal = None;

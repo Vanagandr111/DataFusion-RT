@@ -295,7 +295,7 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
     // ---------- контейнер активной вкладки: рамка + ScrollArea ----------
     let cont = Rect::from_min_max(
         egui::pos2(nb.left() + px(1.54), nb.top() + px(6.15) + tab_h),
-        egui::pos2(nb.right() - px(1.54), nb.bottom()),
+        egui::pos2(nb.right() - px(1.54), nb.bottom() - px(17.7)),
     );
     ui.painter().rect_stroke(cont, 0.0, egui::Stroke::new(1.0, c(0xEE, 0xEB, 0xE7)), egui::StrokeKind::Inside);
     let inner = Rect::from_min_max(cont.min + vec2(1.0, 1.0), cont.max - vec2(1.0, 1.0));
@@ -313,26 +313,27 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
             ui.set_clip_rect(inner);
             let content = Rect::from_min_size(inner.min - vec2(0.0, st.scroll), inner.size());
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(content));
+            child.set_clip_rect(inner);
             match st.tab {
-                0 => devices_tab(&mut child, content, st),
+                0 => devices_tab(&mut child, content, inner.max.y - 1.0, st),
                 1 => {
-                    section(&mut child, content, "Весы", rows_scale(), false);
+                    section(&mut child, content, inner.max.y - 1.0, "Весы", rows_scale(), false);
                 }
                 2 => {
-                    section(&mut child, content, "Печь", rows_furnace(), true);
+                    section(&mut child, content, inner.max.y - 1.0, "Печь", rows_furnace(), true);
                 }
                 3 => {
-                    section(&mut child, content, "Приложение", rows_app(), false);
+                    section(&mut child, content, inner.max.y - 1.0, "Приложение", rows_app(), false);
                     let y2 = content.min.y + px(56.92 + 76.15 * rows_app().len() as f32 + 26.0);
-                    section_at(&mut child, content, y2, "Запись", rows_log(), false);
+                    section_at(&mut child, content, inner.max.y - 1.0, y2, "Запись", rows_log(), false);
                 }
                 _ => {
                     label(&mut child, content.min + vec2(px(13.08), px(24.0)), "Масштаб интерфейса", 10.5, text(), Align2::LEFT_TOP);
                     label_wrap(&mut child, content.min + vec2(px(13.08), px(52.0)), "Этот блок дублирует управление размером шрифта из главного окна. Изменение применяется ко всей программе.", 9.5, subtext(), px(500.0));
                     let top = content.min.y + px(96.0);
-                    section_at(&mut child, content, top, "Размер шрифта", rows_font(), false);
+                    section_at(&mut child, content, inner.max.y - 1.0, top, "Размер шрифта", rows_font(), false);
                     let y2 = content.min.y + px(56.92 + 76.15 * 3.0 + 26.0);
-                    section_at(&mut child, content, y2, "Интерфейс и файлы", rows_iface(), false);
+                    section_at(&mut child, content, inner.max.y - 1.0, y2, "Интерфейс и файлы", rows_iface(), false);
                 }
             }
         });
@@ -353,11 +354,11 @@ fn tab_content_h(tab: usize) -> f32 {
     }
 }
 
-fn devices_tab(ui: &mut Ui, area: Rect, st: &mut SettingsState) {
+fn devices_tab(ui: &mut Ui, area: Rect, vb: f32, st: &mut SettingsState) {
     let px = |v: f32| v * SC;
     let lf = Rect::from_min_size(
         area.min + vec2(px(9.23), px(9.23)),
-        vec2(px(1352.31), px(352.31)),
+        vec2(px(1352.31), px(352.31).min(area.height() - px(2.0))),
     );
     ui.painter().rect_filled(lf, 2.0, card());
     ui.painter().rect_stroke(lf, 2.0, egui::Stroke::new(1.0, c(0x4A, 0x5A, 0x6C)), egui::StrokeKind::Inside);
@@ -410,11 +411,23 @@ fn devices_tab(ui: &mut Ui, area: Rect, st: &mut SettingsState) {
         "Автопоиск COM-портов выполняется..."
     };
     label(ui, b(13.08, 294.62), status, 12.0, subtext(), Align2::LEFT_TOP);
-    label(ui, b(13.08, 700.0), "Режим печи только для чтения. Отправка команд в контроллер из программы отключена, чтобы не конфликтовать с MCGS и не рисковать управлением печью.", 9.5, subtext(), Align2::LEFT_TOP);
-    label(ui, b(13.08, 366.92), "Драйвер для Adam Highland HCB: HCB Highland USB Driver 64 Bit.\nСтраница загрузки: https://adamequipment.co.uk/support/software-downloads.html", 9.0, subtext(), Align2::LEFT_TOP);
+    label_clip(ui, b(13.08, 700.0), "Режим печи только для чтения. Отправка команд в контроллер из программы отключена, чтобы не конфликтовать с MCGS и не рисковать управлением печью.", 9.5, subtext(), area.max.y - px(8.0));
+    label_clip(ui, b(13.08, 366.92), "Драйвер для Adam Highland HCB: HCB Highland USB Driver 64 Bit.\nСтраница загрузки: https://adamequipment.co.uk/support/software-downloads.html", 9.0, subtext(), area.max.y - px(8.0));
     let _ = button(ui, Rect::from_min_size(b(13.08, 411.54), vec2(px(303.08), px(49.23))), "sd_drv", "Открыть страницу драйвера Adam", false, text(), 10.0);
-    label(ui, b(13.08, 486.0), "Быстрая настройка весов Adam для живого графика:\n1. Во время самотестирования нажмите [Mode].\n2. Дойдите до меню F3 SEr.\n3. Выберите интерфейс S USB.\n4. Выберите режим P2 Con для непрерывной передачи.\n5. Установите скорость b 9600.\n6. Установите формат 8n1.\n7. Установите формат For2.\n8. Вернитесь в режим взвешивания кнопкой [Print].\n9. В программе используйте continuous. Если поток нестабилен, включите P1 Prt и опрос командой P.", 9.0, subtext(), Align2::LEFT_TOP);
+    label_clip(ui, b(13.08, 486.0), "Быстрая настройка весов Adam для живого графика:\n1. Во время самотестирования нажмите [Mode].\n2. Дойдите до меню F3 SEr.\n3. Выберите интерфейс S USB.\n4. Выберите режим P2 Con для непрерывной передачи.\n5. Установите скорость b 9600.\n6. Установите формат 8n1.\n7. Установите формат For2.\n8. Вернитесь в режим взвешивания кнопкой [Print].\n9. В программе используйте continuous. Если поток нестабилен, включите P1 Prt и опрос командой P.", 9.0, subtext(), area.max.y - px(8.0));
     ui.add_space(px(760.0));
+}
+
+fn label_clip(ui: &mut Ui, pos: egui::Pos2, text: &str, size: f32, col: egui::Color32, max_bottom: f32) {
+    let lh = size * fk() * 1.32;
+    let mut y = pos.y;
+    for line in text.split('\n') {
+        if y + lh > max_bottom {
+            break;
+        }
+        label(ui, egui::pos2(pos.x, y), line, size, col, Align2::LEFT_TOP);
+        y += lh;
+    }
 }
 
 fn entry_show(ui: &mut Ui, rect: Rect, val: &str, size: f32) {
@@ -453,30 +466,37 @@ fn combo_ph(ui: &mut Ui, rect: Rect, val: &mut String, ph: &str) {
 
 
 /// Блок вкладки: Labelframe с заголовком на рамке и формой внутри.
-fn section(ui: &mut Ui, area: Rect, title: &str, rows: Vec<Row>, wide: bool) {
-    section_at(ui, area, area.min.y, title, rows, wide);
+fn section(ui: &mut Ui, area: Rect, vb: f32, title: &str, rows: Vec<Row>, wide: bool) {
+    section_at(ui, area, vb, area.min.y, title, rows, wide);
 }
 
-fn section_at(ui: &mut Ui, area: Rect, top: f32, title: &str, rows: Vec<Row>, wide: bool) {
-    let px = |v: f32| v * SC;
+fn section_at(ui: &mut Ui, area: Rect, vb: f32, top: f32, title: &str, rows: Vec<Row>, wide: bool) {
+    let px = |v: f32| v * SC;
+    if top > vb - px(24.0) {
+        return;
+    }
     let lf = Rect::from_min_max(
         egui::pos2(area.min.x + px(2.0), top),
         egui::pos2(area.max.x - px(2.0), top + px(56.92 + 76.15 * rows.len() as f32 + 24.0)),
     );
-    ui.painter().rect_stroke(lf, 2.0, egui::Stroke::new(1.0, c(0x4A, 0x5A, 0x6C)), egui::StrokeKind::Inside);
+    let lf_view = Rect::from_min_max(lf.min, egui::pos2(lf.max.x, lf.max.y.min(vb - 1.0)));
+    ui.painter().rect_stroke(lf_view, 2.0, egui::Stroke::new(1.0, c(0x4A, 0x5A, 0x6C)), egui::StrokeKind::Inside);
     let tp = egui::pos2(lf.left() + px(12.0), lf.top());
     ui.painter().rect_filled(Rect::from_min_size(tp - vec2(2.0, px(8.0)), vec2(px(96.0), px(16.0))), 0.0, app_bg());
     label(ui, tp, title, 10.0, text(), Align2::LEFT_TOP);
-    form_tab(ui, Rect::from_min_size(lf.min, lf.size()), &rows, wide);
+    form_tab(ui, Rect::from_min_size(lf.min, lf.size()), vb, &rows, wide);
 }
 
-fn form_tab(ui: &mut Ui, area: Rect, rows: &[Row], wide: bool) {
+fn form_tab(ui: &mut Ui, area: Rect, vb: f32, rows: &[Row], wide: bool) {
     let px = |v: f32| v * SC;
     let cx = if wide { 281.54 } else { 223.08 };
     let hx = if wide { 501.54 } else { 443.08 };
     for (i, r) in rows.iter().enumerate() {
         let y = 56.92 + 76.15 * i as f32;
-        let yy = area.min.y + px(y);
+        let yy = area.min.y + px(y);
+        if yy > vb - px(40.0) {
+            continue;
+        }
         label_wrap(
             ui,
             egui::pos2(area.min.x + px(13.08), yy),
