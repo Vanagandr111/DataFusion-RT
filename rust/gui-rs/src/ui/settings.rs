@@ -283,16 +283,24 @@ fn devices_tab(ui: &mut Ui, area: Rect, st: &mut SettingsState) {
     let tp = egui::pos2(lf.left() + px(12.0), lf.top());
     ui.painter().rect_filled(Rect::from_min_size(tp - vec2(2.0, px(8.0)), vec2(px(96.0), px(16.0))), 0.0, card());
     label(ui, tp, "Устройства", 11.5, text(), Align2::LEFT_TOP);
+    // вертикальный скроллбар справа, как Canvas+TScrollbar в оригинале
+    let sb = Rect::from_min_max(
+        egui::pos2(lf.left() + px(1356.15), lf.top() + px(2.0)),
+        egui::pos2(lf.left() + px(1364.6), lf.bottom() - px(2.0)),
+    );
+    ui.painter().rect_filled(sb, 2.0, c(0x0B, 0x11, 0x17));
+    let thumb = Rect::from_min_size(sb.min + vec2(1.0, 0.0), vec2(sb.width() - 2.0, sb.height() * 0.45));
+    ui.painter().rect_filled(thumb, 2.0, c(0x1C, 0x27, 0x33));
     let b = |dx: f32, dy: f32| lf.min + vec2(px(dx), px(dy));
 
     // строка 1: лейбл | ComboBox | пояснение
     label(ui, b(13.08, 72.31), "Порт весов", 13.0, text(), Align2::LEFT_TOP);
-    let r1 = Rect::from_min_size(b(114.62, 44.62), vec2(px(710.0), px(38.46)));
+    let r1 = Rect::from_min_size(b(114.62, 44.62), vec2(px(673.85), px(38.46)));
     combo(ui, r1, &mut st.port_scale);
     label_wrap(ui, b(791.54, 40.0), DEVICES[0].0, 14.5, subtext(), px(560.0));
     // строка 2
     label(ui, b(13.08, 140.77), "Порт печи", 13.0, text(), Align2::LEFT_TOP);
-    let r2 = Rect::from_min_size(b(114.62, 113.08), vec2(px(710.0), px(38.46)));
+    let r2 = Rect::from_min_size(b(114.62, 113.08), vec2(px(673.85), px(38.46)));
     combo_ph(ui, r2, &mut st.port_furnace, "COM11");
     label_wrap(ui, b(791.54, 120.0), DEVICES[1].0, 14.5, subtext(), px(560.0));
     // чекбокс + подзаголовок
