@@ -9,6 +9,8 @@ pub struct SettingsState {
     pub port_furnace: String,
     pub test_mode: bool,
     pub tab: usize,
+    pub saved: bool,
+    pub save_failed: bool,
 }
 
 const TABS: [&str; 5] = ["Устройства", "Весы", "Печь", "Приложение", "Интерфейс"];
@@ -16,8 +18,100 @@ const TABS: [&str; 5] = ["Устройства", "Весы", "Печь", "При
 struct Row {
     label: &'static str,
     hint: &'static str,
+    value: &'static str,
+    checked: bool,
     combo: bool,
     check: bool,
+    values: &'static [&'static str],
+}
+
+fn rows_scale() -> Vec<Row> {
+    vec![
+        Row { label: "Использовать весы", hint: "Включает опрос лабораторных весов. По умолчанию: True", value: "false", checked: false, combo: false, check: true, values: &[] },
+        Row { label: "Скорость связи", hint: "Для ускоренного режима обычно 9600 бод, если весы настроены так же. По умолчанию: 9600", value: "9600", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Таймаут, сек", hint: "Сколько ждать строку от весов перед повтором. По умолчанию: 1.0", value: "1.0", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Режим чтения", hint: "Для P2 Con лучше continuous. auto оставляет резервный опрос, если поток пропадёт. По умолчанию: continuous", value: "continuous", checked: false, combo: true, check: false, values: &["auto", "continuous", "poll"] },
+        Row { label: "Команда опроса", hint: "Обычно P\\r\\n. Тара и ноль задаются отдельными кнопками. По умолчанию: P", value: "P", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Режим P1 Prt", hint: "Принудительно читать весы по команде P в режиме P1 Prt. По умолчанию: False", value: "true", checked: true, combo: false, check: true, values: &[] },
+        Row { label: "Тайминг опроса P1, сек", hint: "Интервал между командными опросами в P1 Prt. По умолчанию быстрый. По умолчанию: 0.1", value: "0.1", checked: false, combo: false, check: false, values: &[] },
+    ]
+}
+
+fn rows_furnace() -> Vec<Row> {
+    vec![
+        Row { label: "Использовать печь", hint: "Включает чтение температуры по Modbus RTU. По умолчанию: True", value: "true", checked: true, combo: false, check: true, values: &[] },
+        Row { label: "Драйвер печи", hint: "Выберите профиль dk518 или ручной Modbus-режим для другого контроллера. По умолчанию: dk518", value: "dk518", checked: false, combo: true, check: false, values: &["dk518", "modbus"] },
+        Row { label: "Скорость связи", hint: "Обычно 9600 бод для USB-RS485 адаптера. По умолчанию: 9600", value: "9600", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Биты данных", hint: "Для подтверждённого профиля DK518 используется 7 бит данных. По умолчанию: 7", value: "7", checked: false, combo: true, check: false, values: &["7", "8"] },
+        Row { label: "Чётность", hint: "Для подтверждённого профиля DK518 используется E. По умолчанию: E", value: "E", checked: false, combo: true, check: false, values: &["N", "E", "O"] },
+        Row { label: "Стоп-биты", hint: "Обычно 1. По умолчанию: 1", value: "1.0", checked: false, combo: true, check: false, values: &["1", "1.5", "2"] },
+        Row { label: "Таймаут, сек", hint: "Сколько ждать ответ по Modbus RTU. По умолчанию: 1.0", value: "1.0", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Адрес устройства", hint: "Modbus slave ID контроллера. По умолчанию: 1", value: "1", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Режим доступа", hint: "read_only для пассивного слушателя и безопасного режима. active_modbus для активного опроса универсального Modbus-устройства. По умолчанию: read_only", value: "read_only", checked: false, combo: true, check: false, values: &["read_only", "active_modbus"] },
+        Row { label: "Регистр температуры камеры", hint: "Подтверждённый адрес для температуры внутри камеры: 90 / 0x005A. По умолчанию: 90", value: "90", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Регистр температуры термопары", hint: "Подтверждённый адрес для термопары: 91 / 0x005B. По умолчанию: 91", value: "91", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Функция PV", hint: "Как читать регистр температуры камеры: 3 = holding, 4 = input. По умолчанию: 4", value: "4", checked: false, combo: true, check: false, values: &["3", "4"] },
+        Row { label: "Функция SV", hint: "Как читать регистр термопары: 3 = holding, 4 = input. По умолчанию: 4", value: "4", checked: false, combo: true, check: false, values: &["3", "4"] },
+        Row { label: "Масштаб температуры", hint: "Например 0.1, если 253 означает 25.3 °C. По умолчанию: 0.1", value: "0.1", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Код входа датчика", hint: "С панели MCGS сейчас считан код 0. По умолчанию: 0", value: "0", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Тип датчика", hint: "С панели MCGS сейчас считан тип K. По умолчанию: K", value: "K", checked: false, combo: true, check: false, values: &["K", "S", "R", "T", "E", "J", "B", "N", "WRe3-25", "WRe5-26", "Cu50", "Pt100"] },
+        Row { label: "Верхний предел", hint: "С панели MCGS: HIAL = 1200. По умолчанию: 1200.0", value: "1200.0", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Верхняя тревога", hint: "С панели MCGS: DHAL = 999.9. По умолчанию: 999.9", value: "999.9", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Нижняя тревога", hint: "С панели MCGS: DLAL = 999.9. По умолчанию: 999.9", value: "999.9", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "PID: P", hint: "С панели MCGS: P = 10. По умолчанию: 10.0", value: "10.0", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "PID: T", hint: "С панели MCGS: T = 8. По умолчанию: 8.0", value: "8.0", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Режим CTRL", hint: "С панели MCGS: CTRL = 3. По умолчанию: 3", value: "3", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Предел выхода OPH", hint: "С панели MCGS: OPH = 100. По умолчанию: 100.0", value: "100.0", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Разрядность DL", hint: "С панели MCGS: DL = 2. По умолчанию: 2", value: "2", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Коррекция SC", hint: "С панели MCGS: SC = 0. По умолчанию: 0.0", value: "0.0", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Код OPT", hint: "С панели MCGS: OPT = 8. По умолчанию: 8", value: "8", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Код RUN", hint: "С панели MCGS: RUN = 27. По умолчанию: 27", value: "27", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Код ALOP", hint: "С панели MCGS: ALOP = 3333. По умолчанию: 3333", value: "3333", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Параметр M5", hint: "С панели MCGS: M5 = 420. По умолчанию: 420.0", value: "420.0", checked: false, combo: false, check: false, values: &[] },
+    ]
+}
+
+fn rows_app() -> Vec<Row> {
+    vec![
+        Row { label: "Интервал опроса, сек", hint: "Как часто обновлять измерения и график. По умолчанию: 1.0", value: "1.0", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Точек на графике", hint: "Сколько последних точек держать на экране. По умолчанию: 500", value: "500", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Автопоиск COM-портов", hint: "При запуске программа пытается найти и назначить печь и весы по именам COM-устройств. По умолчанию: True", value: "false", checked: false, combo: false, check: true, values: &[] },
+        Row { label: "Тестовый режим", hint: "Генерирует данные без реального оборудования. По умолчанию: False", value: "false", checked: false, combo: false, check: true, values: &[] },
+        Row { label: "Что эмулировать", hint: "Можно эмулировать только весы, только печь или оба устройства сразу. По умолчанию: Весы и печь", value: "Весы и печь", checked: false, combo: true, check: false, values: &["Весы и печь", "Только весы", "Только печь"] },
+    ]
+}
+
+fn rows_log() -> Vec<Row> {
+    vec![
+        Row { label: "Анти-спам фильтр", hint: "Удаляет одинаковые значения в течение заданного времени. По умолчанию: True", value: "true", checked: true, combo: false, check: true, values: &[] },
+        Row { label: "Окно анти-спама, сек", hint: "Время в секундах, в течение которого одинаковые значения игнорируются. По умолчанию: 0.5", value: "2.0", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Анти-глюк фильтр", hint: "Игнорирует резкие скачки значений (глюки датчиков). По умолчанию: True", value: "true", checked: true, combo: false, check: true, values: &[] },
+        Row { label: "Порог глюка", hint: "Разница значений, при которой считается глюком (например, 10 для массы или температуры). По умолчанию: 10.0", value: "5.0", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Фильтр по шагу", hint: "Записывает данные с заданным минимальным интервалом. По умолчанию: True", value: "true", checked: true, combo: false, check: true, values: &[] },
+        Row { label: "Шаг записи, сек", hint: "Минимальный интервал между записями в секундах. По умолчанию: 5.0", value: "1.0", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Окно загрузки DTG", hint: "Показывать модальное окно прогресса при переходе в DTG на больших данных. По умолчанию: True", value: "false", checked: false, combo: false, check: true, values: &[] },
+    ]
+}
+
+fn rows_iface() -> Vec<Row> {
+    vec![
+        Row { label: "Тема оформления", hint: "Оформление окна программы. По умолчанию: dark", value: "dark", checked: false, combo: true, check: false, values: &["dark", "light"] },
+        Row { label: "Формат времени", hint: "Отображение времени: текущее или от начала измерений. По умолчанию: absolute", value: "absolute", checked: false, combo: true, check: false, values: &["absolute", "relative"] },
+        Row { label: "Старт развернутым", hint: "Рекомендуется включить для лабораторного ПК. По умолчанию: False", value: "true", checked: true, combo: false, check: true, values: &[] },
+        Row { label: "Полный экран", hint: "Если включено, окно откроется на весь экран. По умолчанию: False", value: "false", checked: false, combo: false, check: true, values: &[] },
+        Row { label: "Файл CSV", hint: "Основной файл накопления измерений. По умолчанию: data/measurements.csv", value: "data/measurements.csv", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Файл журнала", hint: "Файл служебного журнала программы. По умолчанию: logs/app.log", value: "logs/app.log", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Формат сессии", hint: "Формат файлов сессии: v2 — новый оптимизированный, v1 — старый совместимый. По умолчанию: v2", value: "v2", checked: false, combo: true, check: false, values: &["v2", "v1"] },
+        Row { label: "Включить автологирование", hint: "Записывать служебный журнал в файл на диске. По умолчанию: False", value: "false", checked: false, combo: false, check: true, values: &[] },
+        Row { label: "Логировать сырые данные устройств", hint: "Записывать в журнал сырые данные от весов и Modbus-трафик печи для отладки. По умолчанию: False", value: "true", checked: true, combo: false, check: true, values: &[] },
+    ]
+}
+
+fn rows_font() -> Vec<Row> {
+    vec![
+        Row { label: "Масштаб интерфейса", hint: "", value: "1.0", checked: false, combo: false, check: false, values: &[] },
+        Row { label: "Этот блок дублирует управление размером шрифта из главного окна. Изменение применяется ко всей программе.", hint: "", value: "false", checked: false, combo: false, check: false, values: &[] },
+    ]
 }
 
 const DEVICES: [(&str, &str); 2] = [
@@ -25,88 +119,39 @@ const DEVICES: [(&str, &str); 2] = [
     ("Для печи выбирайте USB-RS485 адаптер или порт, где идет Modbus/RS-485 трафик печи. В названии часто есть RS-485, RS485, 485, converter или adapter.", "COM11"),
 ];
 
-fn rows_scale() -> Vec<Row> {
-    vec![
-        Row { label: "Использовать весы", hint: "Включает опрос лабораторных весов. По умолчанию: True", combo: false, check: true },
-        Row { label: "Скорость связи", hint: "Для ускоренного режима обычно 9600 бод, если весы настроены так же. По умолчанию: 9600", combo: false, check: false },
-        Row { label: "Таймаут, сек", hint: "Сколько ждать строку от весов перед повтором. По умолчанию: 1.0", combo: false, check: false },
-        Row { label: "Режим чтения", hint: "Для P2 Con лучше continuous. auto оставляет резервный опрос, если поток пропадёт. По умолчанию: continuous", combo: true, check: false },
-        Row { label: "Команда опроса", hint: "Обычно P\r\n. Тара и ноль задаются отдельными кнопками. По умолчанию: P", combo: false, check: false },
-        Row { label: "Режим P1 Prt", hint: "Принудительно читать весы по команде P в режиме P1 Prt. По умолчанию: False", combo: false, check: true },
-        Row { label: "Тайминг опроса P1, сек", hint: "Интервал между командными опросами в P1 Prt. По умолчанию быстрый. По умолчанию: 0.1", combo: false, check: false },
-    ]
-}
 
-fn rows_furnace() -> Vec<Row> {
-    vec![
-        Row { label: "Использовать печь", hint: "Включает чтение температуры по Modbus RTU. По умолчанию: True", combo: false, check: true },
-        Row { label: "Драйвер печи", hint: "Выберите профиль dk518 или ручной Modbus-режим для другого контроллера. По умолчанию: dk518", combo: true, check: false },
-        Row { label: "Скорость связи", hint: "Обычно 9600 бод для USB-RS485 адаптера. По умолчанию: 9600", combo: false, check: false },
-        Row { label: "Биты данных", hint: "Для подтверждённого профиля DK518 используется 7 бит данных. По умолчанию: 7", combo: true, check: false },
-        Row { label: "Чётность", hint: "Для подтверждённого профиля DK518 используется E. По умолчанию: E", combo: true, check: false },
-        Row { label: "Стоп-биты", hint: "Обычно 1. По умолчанию: 1", combo: true, check: false },
-        Row { label: "Таймаут, сек", hint: "Сколько ждать ответ по Modbus RTU. По умолчанию: 1.0", combo: false, check: false },
-        Row { label: "Адрес устройства", hint: "Modbus slave ID контроллера. По умолчанию: 1", combo: false, check: false },
-        Row { label: "Режим доступа", hint: "read_only для пассивного слушателя и безопасного режима. active_modbus для активного опроса универсального Modbus-устройства. По умолчанию: read_only", combo: true, check: false },
-        Row { label: "Регистр температуры камеры", hint: "Подтверждённый адрес для температуры внутри камеры: 90 / 0x005A. По умолчанию: 90", combo: false, check: false },
-        Row { label: "Регистр температуры термопары", hint: "Подтверждённый адрес для термопары: 91 / 0x005B. По умолчанию: 91", combo: false, check: false },
-        Row { label: "Функция PV", hint: "Как читать регистр температуры камеры: 3 = holding, 4 = input. По умолчанию: 4", combo: true, check: false },
-        Row { label: "Функция SV", hint: "Как читать регистр термопары: 3 = holding, 4 = input. По умолчанию: 4", combo: true, check: false },
-        Row { label: "Масштаб температуры", hint: "Например 0.1, если 253 означает 25.3 °C. По умолчанию: 0.1", combo: false, check: false },
-        Row { label: "Код входа датчика", hint: "С панели MCGS сейчас считан код 0. По умолчанию: 0", combo: false, check: false },
-        Row { label: "Тип датчика", hint: "С панели MCGS сейчас считан тип K. По умолчанию: K", combo: true, check: false },
-        Row { label: "Верхний предел", hint: "С панели MCGS: HIAL = 1200. По умолчанию: 1200.0", combo: false, check: false },
-        Row { label: "Верхняя тревога", hint: "С панели MCGS: DHAL = 999.9. По умолчанию: 999.9", combo: false, check: false },
-        Row { label: "Нижняя тревога", hint: "С панели MCGS: DLAL = 999.9. По умолчанию: 999.9", combo: false, check: false },
-        Row { label: "PID: P", hint: "С панели MCGS: P = 10. По умолчанию: 10.0", combo: false, check: false },
-        Row { label: "PID: T", hint: "С панели MCGS: T = 8. По умолчанию: 8.0", combo: false, check: false },
-        Row { label: "Режим CTRL", hint: "С панели MCGS: CTRL = 3. По умолчанию: 3", combo: false, check: false },
-        Row { label: "Предел выхода OPH", hint: "С панели MCGS: OPH = 100. По умолчанию: 100.0", combo: false, check: false },
-        Row { label: "Разрядность DL", hint: "С панели MCGS: DL = 2. По умолчанию: 2", combo: false, check: false },
-        Row { label: "Коррекция SC", hint: "С панели MCGS: SC = 0. По умолчанию: 0.0", combo: false, check: false },
-        Row { label: "Код OPT", hint: "С панели MCGS: OPT = 8. По умолчанию: 8", combo: false, check: false },
-        Row { label: "Код RUN", hint: "С панели MCGS: RUN = 27. По умолчанию: 27", combo: false, check: false },
-        Row { label: "Код ALOP", hint: "С панели MCGS: ALOP = 3333. По умолчанию: 3333", combo: false, check: false },
-        Row { label: "Параметр M5", hint: "С панели MCGS: M5 = 420. По умолчанию: 420.0", combo: false, check: false },
-    ]
+/// Запись значений в config.yaml рядом с exe (или по FUSION_CONFIG).
+fn save_config(scale_port: &str, furnace_port: &str, test_mode: bool) -> bool {
+    let path = std::env::var("FUSION_CONFIG").unwrap_or_else(|_| {
+        let mut p = std::env::current_exe().unwrap_or_default();
+        p.pop();
+        p.push("config");
+        p.push("config.yaml");
+        p.to_string_lossy().to_string()
+    });
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(_) => return false,
+    };
+    let mut section = String::new();
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if !line.starts_with(' ') && trimmed.ends_with(':') {
+            section = trimmed.trim_end_matches(':').to_string();
+        }
+        let mut new_line = line.to_string();
+        if section == "scale" && trimmed.starts_with("port:") && !scale_port.is_empty() {
+            new_line = format!("  port: {}", scale_port);
+        } else if section == "furnace" && trimmed.starts_with("port:") && !furnace_port.is_empty() {
+            new_line = format!("  port: {}", furnace_port);
+        } else if section == "app" && trimmed.starts_with("test_mode:") {
+            new_line = format!("  test_mode: {}", test_mode);
+        }
+        out.push(new_line);
+    }
+    std::fs::write(&path, out.join("\n") + "\n").is_ok()
 }
-
-fn rows_app() -> Vec<Row> {
-    vec![
-        Row { label: "Интервал опроса, сек", hint: "Как часто обновлять измерения и график. По умолчанию: 1.0", combo: false, check: false },
-        Row { label: "Точек на графике", hint: "Сколько последних точек держать на экране. По умолчанию: 500", combo: false, check: false },
-        Row { label: "Автопоиск COM-портов", hint: "При запуске программа пытается найти и назначить печь и весы по именам COM-устройств. По умолчанию: True", combo: false, check: true },
-        Row { label: "Тестовый режим", hint: "Генерирует данные без реального оборудования. По умолчанию: False", combo: false, check: true },
-        Row { label: "Что эмулировать", hint: "Можно эмулировать только весы, только печь или оба устройства сразу. По умолчанию: Весы и печь", combo: true, check: false },
-    ]
-}
-
-fn rows_log() -> Vec<Row> {
-    vec![
-        Row { label: "Анти-спам фильтр", hint: "Удаляет одинаковые значения в течение заданного времени. По умолчанию: True", combo: false, check: true },
-        Row { label: "Окно анти-спама, сек", hint: "Время в секундах, в течение которого одинаковые значения игнорируются. По умолчанию: 0.5", combo: false, check: false },
-        Row { label: "Анти-глюк фильтр", hint: "Игнорирует резкие скачки значений (глюки датчиков). По умолчанию: True", combo: false, check: true },
-        Row { label: "Порог глюка", hint: "Разница значений, при которой считается глюком (например, 10 для массы или температуры). По умолчанию: 10.0", combo: false, check: false },
-        Row { label: "Фильтр по шагу", hint: "Записывает данные с заданным минимальным интервалом. По умолчанию: True", combo: false, check: true },
-        Row { label: "Шаг записи, сек", hint: "Минимальный интервал между записями в секундах. По умолчанию: 5.0", combo: false, check: false },
-        Row { label: "Окно загрузки DTG", hint: "Показывать модальное окно прогресса при переходе в DTG на больших данных. По умолчанию: True", combo: false, check: true },
-    ]
-}
-
-fn rows_iface() -> Vec<Row> {
-    vec![
-        Row { label: "Тема оформления", hint: "Оформление окна программы. По умолчанию: dark", combo: true, check: false },
-        Row { label: "Формат времени", hint: "Отображение времени: текущее или от начала измерений. По умолчанию: absolute", combo: true, check: false },
-        Row { label: "Старт развернутым", hint: "Рекомендуется включить для лабораторного ПК. По умолчанию: False", combo: false, check: true },
-        Row { label: "Полный экран", hint: "Если включено, окно откроется на весь экран. По умолчанию: False", combo: false, check: true },
-        Row { label: "Файл CSV", hint: "Основной файл накопления измерений. По умолчанию: data/measurements.csv", combo: false, check: false },
-        Row { label: "Файл журнала", hint: "Файл служебного журнала программы. По умолчанию: logs/app.log", combo: false, check: false },
-        Row { label: "Формат сессии", hint: "Формат файлов сессии: v2 — новый оптимизированный, v1 — старый совместимый. По умолчанию: v2", combo: true, check: false },
-        Row { label: "Включить автологирование", hint: "Записывать служебный журнал в файл на диске. По умолчанию: False", combo: false, check: true },
-        Row { label: "Логировать сырые данные устройств", hint: "Записывать в журнал сырые данные от весов и Modbus-трафик печи для отладки. По умолчанию: False", combo: false, check: true },
-    ]
-}
-
 
 fn gear(ui: &mut Ui, center: egui::Pos2, r: f32, col: egui::Color32) {
     let p = ui.painter();
@@ -120,14 +165,6 @@ fn gear(ui: &mut Ui, center: egui::Pos2, r: f32, col: egui::Color32) {
     }
     p.circle_stroke(center, r * 0.62, egui::Stroke::new(r * 0.34, col));
     p.circle_filled(center, r * 0.2, col);
-}
-
-
-fn rows_font() -> Vec<Row> {
-    vec![
-        Row { label: "Масштаб", hint: "Множитель кеглей интерфейса.", combo: true, check: false },
-        Row { label: "Компактный режим", hint: "Уменьшает отступы в таблицах и карточках.", combo: false, check: true },
-    ]
 }
 
 pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
@@ -183,12 +220,16 @@ pub fn draw(ui: &mut Ui, panel: Rect, st: &mut SettingsState) -> bool {
         st.test_mode = false;
     }
     let r_save = Rect::from_min_size(hc + vec2(cw + gap, 0.0), vec2(cw, bh));
-    {
-        // «Сохранить» disabled: приглушённая тёмно-бирюзовая заливка
-        let p = ui.painter();
-        p.rect_filled(r_save, 3.0, c(0x23, 0x4A, 0x49));
-        p.rect_stroke(r_save, 3.0, egui::Stroke::new(1.0, c(0x2E, 0x5F, 0x5C)), egui::StrokeKind::Inside);
-        p.text(r_save.center(), Align2::CENTER_CENTER, "Сохранить", egui::FontId::proportional(10.5 * fk()), c(0x4B, 0x5E, 0x6C));
+    let auto = std::env::var("FUSION_AUTOSAVE").map(|v| v == "1").unwrap_or(false);
+    if auto && !st.saved && !st.save_failed {
+        let ok = save_config(&st.port_scale, &st.port_furnace, st.test_mode);
+        st.saved = ok;
+        st.save_failed = !ok;
+    }
+    if button(ui, r_save, "s_save", "Сохранить", false, text(), 10.5) {
+        let ok = save_config(&st.port_scale, &st.port_furnace, st.test_mode);
+        st.saved = ok;
+        st.save_failed = !ok;
     }
     if button(ui, Rect::from_min_size(hc + vec2(2.0 * (cw + gap), 0.0), vec2(cw, bh)), "s_exit", "Выход", false, text(), 10.5) {
         close = true;
@@ -316,12 +357,25 @@ fn devices_tab(ui: &mut Ui, area: Rect, st: &mut SettingsState) {
         let r = Rect::from_min_size(bf.min + vec2((bw + g) * i as f32, 0.0), vec2(bw, bf.height()));
         let _ = button(ui, r, &format!("sda{i}"), nm, false, text(), 11.5);
     }
-    label(ui, b(13.08, 294.62), "Автопоиск COM-портов выполняется...", 12.0, subtext(), Align2::LEFT_TOP);
+    let status = if st.saved {
+        "Сохранено в config.yaml"
+    } else if st.save_failed {
+        "Ошибка записи config.yaml"
+    } else {
+        "Автопоиск COM-портов выполняется..."
+    };
+    label(ui, b(13.08, 294.62), status, 12.0, subtext(), Align2::LEFT_TOP);
     label(ui, b(13.08, 700.0), "Режим печи только для чтения. Отправка команд в контроллер из программы отключена, чтобы не конфликтовать с MCGS и не рисковать управлением печью.", 9.5, subtext(), Align2::LEFT_TOP);
     label(ui, b(13.08, 366.92), "Драйвер для Adam Highland HCB: HCB Highland USB Driver 64 Bit.\nСтраница загрузки: https://adamequipment.co.uk/support/software-downloads.html", 9.0, subtext(), Align2::LEFT_TOP);
     let _ = button(ui, Rect::from_min_size(b(13.08, 411.54), vec2(px(303.08), px(49.23))), "sd_drv", "Открыть страницу драйвера Adam", false, text(), 10.0);
     label(ui, b(13.08, 486.0), "Быстрая настройка весов Adam для живого графика:\n1. Во время самотестирования нажмите [Mode].\n2. Дойдите до меню F3 SEr.\n3. Выберите интерфейс S USB.\n4. Выберите режим P2 Con для непрерывной передачи.\n5. Установите скорость b 9600.\n6. Установите формат 8n1.\n7. Установите формат For2.\n8. Вернитесь в режим взвешивания кнопкой [Print].\n9. В программе используйте continuous. Если поток нестабилен, включите P1 Prt и опрос командой P.", 9.0, subtext(), Align2::LEFT_TOP);
     ui.add_space(px(760.0));
+}
+
+fn entry_show(ui: &mut Ui, rect: Rect, val: &str, size: f32) {
+    ui.painter().rect_filled(rect, 3.0, c(0x0F, 0x18, 0x21));
+    ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(1.0, border()), egui::StrokeKind::Inside);
+    label(ui, rect.left_center() + vec2(10.0, 0.0), val, size, text(), Align2::LEFT_CENTER);
 }
 
 fn combo(ui: &mut Ui, rect: Rect, val: &mut String) {
@@ -395,13 +449,12 @@ fn form_tab(ui: &mut Ui, area: Rect, rows: &[Row], wide: bool) {
         let cr = Rect::from_min_size(egui::pos2(area.min.x + px(cx), area.min.y + px(y - 6.15)), vec2(px(210.0), px(38.46)));
         if r.check {
             let c = Rect::from_min_size(egui::pos2(cr.left(), area.min.y + px(y)), vec2(px(16.0), px(16.0)));
-            checkbox(ui, c, true, "", 10.0);
+            checkbox(ui, c, r.checked, "", 10.0);
         } else if r.combo {
-            let mut tmp = String::new();
+            let mut tmp = r.value.to_string();
             combo(ui, cr, &mut tmp);
         } else {
-            let mut tmp = String::new();
-            entry(ui, cr, &mut tmp, 10.5);
+            entry_show(ui, cr, r.value, 11.0);
         }
         let hint_w = (area.right() - px(13.0)) - (area.min.x + px(hx));
         label_wrap(ui, egui::pos2(area.min.x + px(hx), area.min.y + px(y - 15.38)), r.hint, 9.5, subtext(), hint_w);

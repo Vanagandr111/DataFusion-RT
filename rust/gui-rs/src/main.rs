@@ -2533,10 +2533,18 @@ impl App {
         match kind {
             "settings" => {
                 let mut s = ui::settings::SettingsState {
-                    port_scale: std::mem::take(&mut self.port_scale),
-                    port_furnace: std::mem::take(&mut self.port_furnace),
+                    port_scale: {
+                        let v = std::mem::take(&mut self.port_scale);
+                        if v.is_empty() { "COM20".to_string() } else { v }
+                    },
+                    port_furnace: {
+                        let v = std::mem::take(&mut self.port_furnace);
+                        if v.is_empty() { "COM11".to_string() } else { v }
+                    },
                     test_mode: self.test_mode,
                     tab: self.set_tab,
+                    saved: false,
+                    save_failed: false,
                 };
                 if ui::settings::draw(ui, panel, &mut s) {
                     self.modal = None;
