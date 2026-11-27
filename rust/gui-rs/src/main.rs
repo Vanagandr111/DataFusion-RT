@@ -575,6 +575,64 @@ fn fmt_hms(sec: f64) -> String {
     format!("{:02}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
 }
 
+/// Шаг тиков как у matplotlib AutoLocator: 1, 2, 2.5, 5 на декаду.
+fn nice_step(span: f64, target: usize) -> f64 {
+    if !span.is_finite() || span <= 0.0 {
+        return 1.0;
+    }
+    let raw = span / target.max(1) as f64;
+    let magnitude = 10f64.powf(raw.log10().floor());
+    let normalized = raw / magnitude;
+    let mult = if normalized <= 1.0 {
+        1.0
+    } else if normalized <= 2.0 {
+        2.0
+    } else if normalized <= 2.5 {
+        2.5
+    } else if normalized <= 5.0 {
+        5.0
+    } else {
+        10.0
+    };
+    mult * magnitude
+}
+
+/// Подпись тика: число знаков определяется шагом сетки.
+/// Шаги оси времени: matplotlib не использует 2.5 для дат, берём 1/2/5/10/15/30/60…
+fn nice_time_step(span: f64, target: usize) -> f64 {
+    if !span.is_finite() || span <= 0.0 {
+        return 1.0;
+    }
+    let raw = span / target.max(1) as f64;
+    const STEPS: [f64; 20] = [
+        1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0,
+        3600.0, 7200.0, 14400.0, 21600.0, 43200.0, 86400.0, 172800.0, 604800.0,
+    ];
+    for step in STEPS {
+        if step >= raw {
+            return step;
+        }
+    }
+    (raw / 604800.0).ceil() * 604800.0
+}
+
+fn fmt_tick(value: f64, step: f64) -> String {
+    let decimals = if step >= 1.0 {
+        0
+    } else if step >= 0.1 {
+        1
+    } else if step >= 0.01 {
+        2
+    } else {
+        3
+    };
+    let text = format!("{value:.decimals$}");
+    if text == "-0" || text.starts_with("-0.") && text[1..].chars().all(|c| c == '0' || c == '.') {
+        return text.trim_start_matches('-').to_string();
+    }
+    text
+}
+
 fn fmt_mmss(sec: f64) -> String {
     let s = sec.max(0.0) as u64;
     format!("{:02}:{:02}", s / 60, s % 60)
@@ -1725,7 +1783,9 @@ impl App {
         };
 
         let t_end = *s.t.last().unwrap_or(&1.0);
-        let t_ax = (t_end / 5000.0).ceil() * 5000.0;
+        // как plotter._apply_limits: ось X до последней точки + 2 секунды
+        let t_ax = (t_end + 2.0).max(1.0);
+        let headroom = 1.0_f64; // plot_y_headroom из config.yaml
         let (mut mmin, mut mmax) = (f64::MAX, f64::MIN);
         for v in &s.mass {
             if v.is_finite() {
@@ -1737,41 +1797,70 @@ impl App {
             mmin = 0.0;
             mmax = 1.0;
         }
-        // шкала массы: автомасштаб matplotlib (отступ5%) — как оригинальный plotter
-        let range_m = (mmax - mmin).max(1e-9);
-        let m_lo = (mmin - range_m * 0.05).floor() + 0.4;
-        let m_hi = (mmax + range_m * 0.05).ceil() + 0.2;
-        let t_hi = 250.0_f64.max(s.pv.iter().cloned().fold(0.0, f64::max).ceil());
+        // как plotter._apply_y_headroom для оси массы: снизу 5% headroom, сверху полный
+        let m_lo = mmin - (headroom * 0.05).max(0.0);
+        let m_hi = mmax + headroom;
+        // как plotter._apply_y_headroom для температурной оси: верх до кратного 50, низ 0
+        let pv_max = s
+            .pv
+            .iter()
+            .chain(s.sv.iter())
+            .cloned()
+            .filter(|v| v.is_finite())
+            .fold(f64::MIN, f64::max);
+        let t_hi = if pv_max.is_finite() {
+            ((pv_max / 50.0).ceil() * 50.0).max(50.0)
+        } else {
+            50.0
+        };
+        let t_lo = 0.0_f64;
 
         let xf = |t: f64| -> f32 { ax.left() + (t / t_ax) as f32 * ax.width() };
         let ym = |v: f64| -> f32 { ax.bottom() - ((v - m_lo) / (m_hi - m_lo)) as f32 * ax.height() };
-        let yt = |v: f64| -> f32 { ax.bottom() - (v / t_hi) as f32 * ax.height() };
+        let yt = |v: f64| -> f32 {
+            ax.bottom() - ((v - t_lo) / (t_hi - t_lo)) as f32 * ax.height()
+        };
 
-        // сетка горизонтальная (целые тики внутри шкалы) + вертикальная
-        let tick0 = m_lo.ceil() as i64;
-        let tick1 = m_hi.floor() as i64;
-        for v in tick0..=tick1 {
-            let y = ym(v as f64);
+        // сетка и подписи: шаг тиков как у matplotlib AutoLocator
+        let mass_step = nice_step(m_hi - m_lo, 6);
+        let mut v = (m_lo / mass_step).ceil() * mass_step;
+        let mut guard = 0;
+        while v <= m_hi + 1e-9 && guard < 40 {
+            guard += 1;
+            let y = ym(v);
             p.line_segment(
                 [egui::pos2(ax.left(), y), egui::pos2(ax.right(), y)],
                 egui::Stroke::new(1.0, GRID),
             );
             label(
                 ui,
-                egui::pos2(ax.left() - 2.0, y),
-                &format!("{v}"),
-                11.0,
+                egui::pos2(ax.left() - 6.0, y),
+                &fmt_tick(v, mass_step),
+                12.0,
                 egui::Color32::from_rgb(15, 118, 110),
                 egui::Align2::RIGHT_CENTER,
             );
+            v += mass_step;
         }
-        for i in 0..=5 {
-            let v = t_hi * i as f64 / 5.0;
-            let y = yt(v);
+        let temp_step = nice_step(t_hi - t_lo, 6);
+        let mut tv = (t_lo / temp_step).ceil() * temp_step;
+        let mut guard_t = 0;
+        while tv <= t_hi + 1e-9 && guard_t < 40 {
+            guard_t += 1;
+            let y = yt(tv);
             p.line_segment(
                 [egui::pos2(ax.left(), y), egui::pos2(ax.right(), y)],
                 egui::Stroke::new(1.0, GRID),
             );
+            label(
+                ui,
+                egui::pos2(ax.right() + 6.0, y),
+                &fmt_tick(tv, temp_step),
+                12.0,
+                egui::Color32::from_rgb(71, 84, 103),
+                egui::Align2::LEFT_CENTER,
+            );
+            tv += temp_step;
         }
         // верхняя граница (светлая, как в оригинале)
         p.line_segment(
@@ -1783,7 +1872,11 @@ impl App {
             [egui::pos2(ax.left(), ax.bottom()), egui::pos2(ax.right(), ax.bottom())],
             egui::Stroke::new(1.5, egui::Color32::from_rgb(71, 84, 103)),
         );
-        for tt in [0.0, 582.0, 2382.0, 4182.0, 5982.0, 7782.0, 9582.0, 11382.0, 13182.0] {
+        let time_step = nice_time_step(t_ax, 7);
+        let mut tt = 0.0_f64;
+        let mut guard_x = 0;
+        while tt <= t_ax + 1e-9 && guard_x < 60 {
+            guard_x += 1;
             let x = xf(tt);
             p.line_segment(
                 [egui::pos2(x, ax.top()), egui::pos2(x, ax.bottom())],
@@ -1916,7 +2009,14 @@ impl App {
         // orig: центр подписи (1718, 578) в скрине — подогнано по замеру
         vtext(
             ui,
-            egui::pos2(ax.right() - 18.0, ax.center().y - 40.0),
+            egui::pos2(ax.left() - 92.0, ax.center().y - 32.0),
+            "Масса (г)",
+            14.5,
+            MASS_C(),
+        );
+        vtext(
+            ui,
+            egui::pos2(ax.right() + 26.0, ax.center().y - 46.0),
             "Температура (°C)",
             14.5,
             TEMP_C(),
@@ -1929,21 +2029,20 @@ impl App {
             egui::Color32::from_rgb(78, 90, 108),
             egui::Align2::CENTER_TOP,
         );
-        // метки времени
-        for tt in [
-            582.0, 2382.0, 4182.0, 5982.0, 7782.0, 9582.0, 11382.0, 13182.0,
-        ] {
-            if tt <= t_ax {
-                let x = xf(tt);
-                label(
-                    ui,
-                    egui::pos2(x, ax.bottom() + 2.0),
-                    &fmt_hms(tt),
-                    12.5,
-                    egui::Color32::from_rgb(78, 90, 108),
-                    egui::Align2::CENTER_TOP,
-                );
-            }
+        // метки времени: шаг тот же, что у вертикальной сетки
+        let mut tmark = 0.0_f64;
+        let mut guard_m = 0;
+        while tmark <= t_ax + 1e-9 && guard_m < 60 {
+            guard_m += 1;
+            label(
+                ui,
+                egui::pos2(xf(tmark), ax.bottom() + 2.0),
+                &fmt_hms(tmark),
+                12.0,
+                egui::Color32::from_rgb(78, 90, 108),
+                egui::Align2::CENTER_TOP,
+            );
+            tmark += time_step;
         }
     }
 
@@ -2318,6 +2417,9 @@ impl App {
         };
         self.acq = Some(devices_rs::Acquisition::start(cfg, tx));
         self.acq_rx = Some(rx);
+        // новая запись начинается с чистого листа: иначе живая кривая ложится
+        // поверх загруженной сессии и обе шкалы считаются по чужим данным
+        self.sess = None;
         self.collecting = true;
         self.paused = false;
         self.live_samples = 0;
