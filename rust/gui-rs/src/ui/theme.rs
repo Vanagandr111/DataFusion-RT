@@ -60,6 +60,18 @@ pub fn soft_fill() -> Color32 {
 pub fn section_border() -> Color32 {
     c(0x24, 0x31, 0x40)
 }
+/// Чёткая светло-серая линия рамки секции — снята с оригинала (ridge Labelframe).
+pub fn frame_line() -> Color32 {
+    if is_light() { c(0x8A, 0x94, 0x9E) } else { c(0x9E, 0x9A, 0x91) }
+}
+/// Видимая рамка кнопок, полей ввода, ComboBox и квадратов чекбоксов.
+pub fn widget_line() -> Color32 {
+    if is_light() { c(0x9A, 0xA5, 0xB0) } else { c(0x6E, 0x7C, 0x8A) }
+}
+/// Кегль виджетов: база Tkinter × коэффициент плотности.
+pub fn tf(x: f32) -> f32 {
+    x * 1.35
+}
 /// Disabled-акцент кнопки «Сохранить» (#234A49).
 pub fn accent_dim() -> Color32 {
     c(0x23, 0x4A, 0x49)
@@ -361,19 +373,22 @@ pub fn install_widget_style(ctx: &egui::Context) {
     w.noninteractive.bg_stroke = egui::Stroke::new(1.0, section_border());
     w.noninteractive.fg_stroke = egui::Stroke::new(1.0, text());
 
-    w.inactive.bg_fill = soft_fill();
+    w.inactive.bg_fill = c(0x3A, 0x4B, 0x5E);
     w.inactive.weak_bg_fill = soft_fill();
-    w.inactive.bg_stroke = egui::Stroke::new(1.0, section_border());
+    w.inactive.bg_stroke = egui::Stroke::new(1.0, widget_line());
+    w.inactive.corner_radius = egui::CornerRadius::same(1);
     w.inactive.fg_stroke = egui::Stroke::new(1.0, text());
 
     w.hovered.bg_fill = hover_fill();
     w.hovered.weak_bg_fill = hover_fill();
-    w.hovered.bg_stroke = egui::Stroke::new(1.5, accent());
+    w.hovered.bg_stroke = egui::Stroke::new(1.0, accent());
+    w.hovered.corner_radius = egui::CornerRadius::same(1);
     w.hovered.fg_stroke = egui::Stroke::new(1.5, text());
 
     w.active.bg_fill = press_fill();
     w.active.weak_bg_fill = press_fill();
-    w.active.bg_stroke = egui::Stroke::new(1.5, accent());
+    w.active.bg_stroke = egui::Stroke::new(1.0, accent());
+    w.active.corner_radius = egui::CornerRadius::same(1);
     w.active.fg_stroke = egui::Stroke::new(1.5, text());
 
     style.visuals.selection.bg_fill = accent();
@@ -382,10 +397,12 @@ pub fn install_widget_style(ctx: &egui::Context) {
     style.visuals.faint_bg_color = card_alt();
     style.visuals.panel_fill = app_bg();
     style.visuals.window_fill = card();
-    style.visuals.window_corner_radius = egui::CornerRadius::same(8);
-    style.spacing.button_padding = egui::vec2(14.0, 8.0);
-    style.spacing.item_spacing = egui::vec2(10.0, 8.0);
-    style.spacing.interact_size.y = 26.0;
+    style.visuals.window_corner_radius = egui::CornerRadius::same(2);
+    style.spacing.scroll.bar_width = 10.0;
+    style.spacing.scroll.floating = false;
+    style.spacing.button_padding = egui::vec2(16.0, 10.0);
+    style.spacing.item_spacing = egui::vec2(10.0, 10.0);
+    style.spacing.interact_size.y = 30.0;
     });
 }
 
@@ -398,42 +415,43 @@ pub fn pointing(resp: egui::Response) -> egui::Response {
 pub fn frame_card() -> egui::Frame {
     egui::Frame::NONE
         .fill(card())
-        .inner_margin(egui::Margin::same(14))
+        .inner_margin(egui::Margin::same(20))
 }
 
 /// Секция Section.TLabelframe: фон + рамка.
 pub fn frame_section() -> egui::Frame {
     egui::Frame::NONE
         .fill(card())
-        .stroke(egui::Stroke::new(1.0, section_border()))
-        .corner_radius(egui::CornerRadius::same(4))
-        .inner_margin(egui::Margin::same(12))
+        .stroke(egui::Stroke::new(1.0, frame_line()))
+        .corner_radius(egui::CornerRadius::same(1))
+        .inner_margin(egui::Margin::same(14))
 }
 
 /// Плашка баннера: тёмный фон, без яркой рамки.
 pub fn frame_banner() -> egui::Frame {
     egui::Frame::NONE
-        .fill(banner_bg())
-        .corner_radius(egui::CornerRadius::same(3))
-        .inner_margin(egui::Margin::symmetric(12, 8))
+        .fill(header_bg())
+        .stroke(egui::Stroke::new(1.0, widget_line()))
+        .corner_radius(egui::CornerRadius::same(1))
+        .inner_margin(egui::Margin::symmetric(14, 10))
 }
 
 /// Кнопка SettingsSoft как живой виджет.
 pub fn soft_button(text_label: impl Into<String>) -> egui::Button<'static> {
-    egui::Button::new(egui::RichText::new(text_label.into()).size(15.0))
+    egui::Button::new(egui::RichText::new(text_label.into()).size(tf(15.0)))
         .fill(soft_fill())
-        .stroke(egui::Stroke::new(1.0, section_border()))
-        .corner_radius(egui::CornerRadius::same(4))
+        .stroke(egui::Stroke::new(1.0, widget_line()))
+        .corner_radius(egui::CornerRadius::same(1))
 }
 
 /// Кнопка SettingsAccent как живой виджет.
 pub fn accent_button(text_label: impl Into<String>) -> egui::Button<'static> {
     egui::Button::new(
         egui::RichText::new(text_label.into())
-            .size(15.0)
+            .size(tf(15.0))
             .color(dark_on()),
     )
     .fill(accent())
-    .stroke(egui::Stroke::NONE)
-    .corner_radius(egui::CornerRadius::same(4))
+    .stroke(egui::Stroke::new(1.0, widget_line()))
+    .corner_radius(egui::CornerRadius::same(1))
 }

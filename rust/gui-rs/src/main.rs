@@ -1637,6 +1637,7 @@ impl App {
                 if let Ok(n) = t.parse::<usize>() {
                     app.help_tab = n;
                     app.tools_tab = n;
+                    app.set_tab = n.min(4);
                 }
             }
         }

@@ -32,6 +32,11 @@ pub enum Job {
     Save,
 }
 
+/// Кегль виджетов относительно базового (совпадает по плотности с painter-текстом).
+fn fs(base: f32) -> f32 {
+    tf(base)
+}
+
 const TABS: [&str; 5] = ["Устройства", "Весы", "Печь", "Приложение", "Интерфейс"];
 
 /// Диагностика для тестов: смещение скролла текущего кадра (f32 bits).
@@ -405,34 +410,78 @@ fn reset_defaults(st: &mut SettingsState) {
     }
 }
 
-fn row_widget(ui: &mut Ui, r: &Row, label_w: f32, ctrl_w: f32, st: &mut SettingsState) {
+/// Ширины колонок как в оригинале: лейбл ~18%, контрол ~46%, пояснение — остаток.
+fn dark_checkbox(ui: &mut Ui, on: &mut bool, text: Option<&str>) -> egui::Response {
+    ui.scope(|ui| {
+        let v = &mut ui.style_mut().visuals.widgets;
+        v.inactive.bg_fill = header_bg();
+        v.inactive.bg_stroke = egui::Stroke::new(1.0, widget_line());
+        v.hovered.bg_fill = hover_fill();
+        v.active.bg_fill = press_fill();
+        match text {
+            Some(t) => ui.add(Checkbox::new(on, RichText::new(t).size(fs(15.0)))),
+            None => ui.add(Checkbox::without_text(on)),
+        }
+    })
+    .inner
+}
+
+fn cols3(inner_w: f32) -> (f32, f32, f32) {
+    let label_w = (inner_w * 0.14).clamp(120.0, 300.0);
+    let ctrl_w = (inner_w * 0.46).clamp(240.0, 880.0);
+    let hint_w = (inner_w - label_w - ctrl_w - 28.0).max(140.0);
+    (label_w, ctrl_w, hint_w)
+}
+
+fn cell_label(ui: &mut Ui, text: &str, w: f32, h: f32, size: f32, col: egui::Color32) {
+    ui.allocate_ui_with_layout(
+        vec2(w, h),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.add(egui::Label::new(RichText::new(text).size(fs(size)).color(col)).wrap());
+        },
+    );
+}
+
+fn hint_cell(ui: &mut Ui, text: &str, w: f32) {
+    ui.allocate_ui_with_layout(vec2(w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.add(egui::Label::new(RichText::new(text).size(fs(13.5)).color(subtext())).wrap());
+    });
+}
+
+fn row_widget(ui: &mut Ui, r: &Row, c3: (f32, f32, f32), st: &mut SettingsState) {
+    let (label_w, ctrl_w, hint_w) = c3;
     let mut val = st
         .values
         .get(r.key)
         .cloned()
         .unwrap_or_else(|| r.value.to_string());
     let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.set_min_height(26.0);
-        ui.add_sized(
-            [label_w, 22.0],
-            egui::Label::new(RichText::new(r.label).size(14.0)).truncate(),
-        );
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        cell_label(ui, r.label, label_w, 34.0, 15.0, text());
         if r.check {
             let mut on = val == "true";
-            if pointing(ui.add(Checkbox::without_text(&mut on))).changed() {
-                val = on.to_string();
-                changed = true;
-            }
+            ui.allocate_ui_with_layout(
+                vec2(ctrl_w, 34.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    if pointing(dark_checkbox(ui, &mut on, None)).changed() {
+                        val = on.to_string();
+                        changed = true;
+                    }
+                },
+            );
         } else if r.combo {
             let cur = val.clone();
             let resp = ComboBox::from_id_salt(("set_combo", r.key))
-                .width(ctrl_w)
-                .selected_text(RichText::new(cur.clone()).size(14.0))
+                .width(ctrl_w - 8.0)
+                .height(30.0)
+                .selected_text(RichText::new(cur.clone()).size(fs(15.0)))
                 .show_ui(ui, |ui| {
                     for opt in r.values {
                         if ui
-                            .selectable_label(cur == *opt, RichText::new(*opt).size(14.0))
+                            .selectable_label(cur == *opt, RichText::new(*opt).size(fs(15.0)))
                             .clicked()
                         {
                             val = (*opt).to_string();
@@ -444,48 +493,43 @@ fn row_widget(ui: &mut Ui, r: &Row, label_w: f32, ctrl_w: f32, st: &mut Settings
             store_combo_rect(resp.rect);
             pointing(resp);
         } else {
-            let resp = ui.add(
+            let resp = ui.add_sized(
+                vec2(ctrl_w, 32.0),
                 TextEdit::singleline(&mut val)
-                    .desired_width(ctrl_w)
-                    .font(egui::FontId::proportional(14.0))
-                    .margin(egui::Margin::symmetric(8, 4)),
+                    .font(egui::FontId::proportional(fs(15.0)))
+                    .margin(egui::Margin::symmetric(9, 6)),
             );
             if resp.changed() {
                 changed = true;
             }
         }
         if !r.hint.is_empty() {
-            ui.add(egui::Label::new(RichText::new(r.hint).size(12.0).color(subtext())).wrap());
+            hint_cell(ui, r.hint, hint_w);
         }
     });
+    ui.add_space(20.0);
     if changed {
         mutate(st, r.key, val);
     }
 }
 
-fn section_block(
-    ui: &mut Ui,
-    title: &str,
-    rows: &[Row],
-    note: &str,
-    st: &mut SettingsState,
-) {
+fn section_block(ui: &mut Ui, title: &str, rows: &[Row], note_bottom: &str, st: &mut SettingsState) {
     frame_section().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new(title).size(16.0).strong());
-        if !note.is_empty() {
-            ui.add_space(2.0);
-            ui.add(egui::Label::new(RichText::new(note).size(12.0).color(warning())).wrap());
-        }
-        ui.add_space(6.0);
-        let w = ui.available_width();
-        let label_w = (w * 0.30).clamp(150.0, 380.0);
-        let ctrl_w = (w * 0.22).clamp(110.0, 260.0);
+        ui.label(RichText::new(title).size(fs(17.0)).strong());
+        ui.add_space(10.0);
+        let c3 = cols3(ui.available_width());
         for r in rows {
-            row_widget(ui, r, label_w, ctrl_w, st);
+            row_widget(ui, r, c3, st);
+        }
+        if !note_bottom.is_empty() {
+            ui.add_space(2.0);
+            ui.add(
+                egui::Label::new(RichText::new(note_bottom).size(fs(13.0)).color(warning())).wrap(),
+            );
         }
     });
-    ui.add_space(8.0);
+    ui.add_space(10.0);
 }
 
 fn port_combo(
@@ -493,7 +537,6 @@ fn port_combo(
     id: &str,
     val: &mut String,
     ports: &[(String, String)],
-    label_w: f32,
     ctrl_w: f32,
 ) -> bool {
     let mut changed = false;
@@ -503,43 +546,46 @@ fn port_combo(
         ports
             .iter()
             .find(|(n, _)| n == val)
-            .map(|(n, d)| if d.is_empty() { n.clone() } else { format!("{n} — {d}") })
-            .unwrap_or_else(|| val.clone())
-    };
-    let combo_resp = ComboBox::from_id_salt(id)
-            .width(ctrl_w.max(220.0))
-            .selected_text(RichText::new(current).size(14.0))
-            .show_ui(ui, |ui| {
-                if ports.is_empty() {
-                    ui.label(RichText::new("Порты не найдены").size(13.0).color(subtext()));
-                }
-                for (name, desc) in ports {
-                    let text = if desc.is_empty() {
-                        name.clone()
-                    } else {
-                        format!("{name} — {desc}")
-                    };
-                    if ui
-                        .selectable_label(val == name, RichText::new(text).size(14.0))
-                        .clicked()
-                    {
-                        *val = name.clone();
-                        changed = true;
-                    }
-                }
-                ui.separator();
-                if ui
-                    .selectable_label(val.is_empty(), RichText::new("(не задан)").size(13.0))
-                    .clicked()
-                {
-                    val.clear();
-                    changed = true;
+            .map(|(n, d)| {
+                if d.is_empty() {
+                    n.clone()
+                } else {
+                    format!("{n} — {d}")
                 }
             })
-            .response;
+            .unwrap_or_else(|| val.clone())
+    };
+    let combo_resp = ComboBox::from_id_salt(("port_combo", id))
+        .width(ctrl_w - 8.0)
+        .height(30.0)
+        .selected_text(RichText::new(current).size(fs(15.0)))
+        .show_ui(ui, |ui| {
+            for (name, desc) in ports {
+                let text = if desc.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{name} — {desc}")
+                };
+                if ui
+                    .selectable_label(*val == *name, RichText::new(text).size(fs(15.0)))
+                    .clicked()
+                {
+                    *val = name.clone();
+                    changed = true;
+                }
+            }
+            ui.separator();
+            if ui
+                .selectable_label(val.is_empty(), RichText::new("(не задан)").size(fs(14.0)))
+                .clicked()
+            {
+                val.clear();
+                changed = true;
+            }
+        })
+        .response;
     store_combo_rect(combo_resp.rect);
     pointing(combo_resp);
-    let _ = label_w;
     changed
 }
 
@@ -549,53 +595,60 @@ fn port_row(
     value: &mut String,
     ports: &[(String, String)],
     hint: &str,
-    label_w: f32,
-    ctrl_w: f32,
+    c3: (f32, f32, f32),
 ) -> bool {
+    let (label_w, ctrl_w, hint_w) = c3;
     let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.set_min_height(28.0);
-        ui.add_sized(
-            [label_w, 22.0],
-            egui::Label::new(RichText::new(title).size(14.0)).truncate(),
-        );
-        changed = port_combo(ui, title, value, ports, label_w, ctrl_w);
-        ui.add(egui::Label::new(RichText::new(hint).size(12.0).color(subtext())).wrap());
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        cell_label(ui, title, label_w, 34.0, 15.0, text());
+        changed = port_combo(ui, title, value, ports, ctrl_w);
+        hint_cell(ui, hint, hint_w);
     });
+    ui.add_space(20.0);
     changed
 }
 
 fn devices_tab(ui: &mut Ui, st: &mut SettingsState) {
-    let w = ui.available_width();
-    let label_w = (w * 0.16).clamp(110.0, 200.0);
-    let ctrl_w = (w * 0.24).clamp(180.0, 320.0);
-
+    // Одна сплошная карточка, как в оригинале: без дробления на подсекции.
     frame_section().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new("Устройства").size(16.0).strong());
-        ui.add_space(6.0);
+        ui.label(RichText::new("Устройства").size(fs(17.0)).strong());
+        ui.add_space(10.0);
+        let c3 = cols3(ui.available_width());
 
-        if port_row(ui, "Порт весов", &mut st.port_scale, &st.ports, DEVICES[0].0, label_w, ctrl_w) {
+        if port_row(
+            ui,
+            "Порт весов",
+            &mut st.port_scale,
+            &st.ports,
+            DEVICES[0].0,
+            c3,
+        ) {
             if st.autosave && !st.jobs.contains(&Job::Save) {
                 st.jobs.push(Job::Save);
             }
         }
-        ui.add_space(2.0);
-        if port_row(ui, "Порт печи", &mut st.port_furnace, &st.ports, DEVICES[1].0, label_w, ctrl_w) {
+        if port_row(
+            ui,
+            "Порт печи",
+            &mut st.port_furnace,
+            &st.ports,
+            DEVICES[1].0,
+            c3,
+        ) {
             if st.autosave && !st.jobs.contains(&Job::Save) {
                 st.jobs.push(Job::Save);
             }
         }
 
-        ui.add_space(4.0);
         let ad_on = st
             .values
             .get("app.auto_detect_ports")
             .map(|v| v == "true")
             .unwrap_or(st.auto_detect);
         let mut ad = ad_on;
-        if pointing(ui.add(Checkbox::new(&mut ad, RichText::new("Автопоиск COM-портов при запуске").size(14.0))))
-            .changed()
+        if pointing(dark_checkbox(ui, &mut ad, Some("Автопоиск COM-портов при запуске"))).changed()
         {
             st.auto_detect = ad;
             mutate(st, "app.auto_detect_ports", ad.to_string());
@@ -605,13 +658,13 @@ fn devices_tab(ui: &mut Ui, st: &mut SettingsState) {
                 RichText::new(
                     "Автопоиск подбирает COM-порты отдельно для весов и печи и сразу показывает, что назначено, а что не найдено.",
                 )
-                .size(12.0)
+                .size(fs(13.0))
                 .color(subtext()),
             )
             .wrap(),
         );
 
-        ui.add_space(8.0);
+        ui.add_space(12.0);
         let bw = (ui.available_width() - 3.0 * 10.0) / 4.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
@@ -620,7 +673,7 @@ fn devices_tab(ui: &mut Ui, st: &mut SettingsState) {
                 .enumerate()
             {
                 let btn = soft_button(*name);
-                if pointing(ui.add_sized([bw.max(60.0), 40.0], btn)).clicked() {
+                if pointing(ui.add_sized([bw.max(60.0), 44.0], btn)).clicked() {
                     st.jobs.push(match i {
                         0 => Job::Ports,
                         1 => Job::Scan,
@@ -631,7 +684,7 @@ fn devices_tab(ui: &mut Ui, st: &mut SettingsState) {
             }
         });
 
-        ui.add_space(6.0);
+        ui.add_space(10.0);
         let status = if st.busy {
             "Выполняется…".to_string()
         } else if !st.msg.is_empty() {
@@ -653,54 +706,48 @@ fn devices_tab(ui: &mut Ui, st: &mut SettingsState) {
         } else {
             subtext()
         };
-        ui.add(egui::Label::new(RichText::new(status).size(13.0).color(col)).wrap());
-    });
-    ui.add_space(8.0);
+        ui.add(egui::Label::new(RichText::new(status).size(fs(14.0)).color(col)).wrap());
 
-    frame_section().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(RichText::new("Драйвер Adam Highland").size(16.0).strong());
-        ui.add_space(4.0);
+        ui.add_space(12.0);
         ui.add(
             egui::Label::new(
                 RichText::new(
                     "Драйвер для Adam Highland HCB: HCB Highland USB Driver 64 Bit.\nСтраница загрузки: https://adamequipment.co.uk/support/software-downloads.html",
                 )
-                .size(13.0)
+                .size(fs(14.0))
                 .color(subtext()),
             )
             .wrap(),
         );
-        ui.add_space(6.0);
-        let btn = soft_button("Открыть страницу драйвера Adam");
-        let (rect, resp) = ui.allocate_exact_size(vec2(btn_text_w(ui, "Открыть страницу драйвера Adam", 15.0) + 30.0, 38.0), egui::Sense::hover());
-        let _ = rect;
-        if pointing(ui.put(rect, btn_text("Открыть страницу драйвера Adam"))).clicked() {
+        ui.add_space(8.0);
+        let label = "Открыть страницу драйвера Adam";
+        let bw2 = btn_text_w(ui, label, 15.0) + 34.0;
+        if pointing(ui.add_sized([bw2, 40.0], btn_text(label))).clicked() {
             st.jobs.push(Job::OpenAdam);
         }
-        let _ = (resp, btn);
-    });
-    ui.add_space(8.0);
 
-    frame_section().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(RichText::new("Быстрая настройка весов Adam").size(16.0).strong());
-        ui.add_space(4.0);
+        ui.add_space(14.0);
         for line in INSTRUCTION.lines() {
-            ui.add(egui::Label::new(RichText::new(line).size(13.0).color(subtext())).wrap());
+            let strong = line.ends_with(':');
+            let mut rich = RichText::new(line).size(fs(14.0)).color(subtext());
+            if strong {
+                rich = RichText::new(line).size(fs(15.0)).color(text()).strong();
+            }
+            ui.add(egui::Label::new(rich).wrap());
         }
     });
+    ui.add_space(10.0);
 }
 
 fn btn_text_w(ui: &Ui, s: &str, size: f32) -> f32 {
     let galley = ui
         .painter()
-        .layout_no_wrap(s.to_string(), egui::FontId::proportional(size), text());
+        .layout_no_wrap(s.to_string(), egui::FontId::proportional(fs(size)), text());
     galley.size().x
 }
 
 fn btn_text(s: &str) -> Button<'static> {
-    Button::new(RichText::new(s.to_string()).size(15.0))
+    Button::new(RichText::new(s.to_string()).size(fs(15.0)))
         .fill(soft_fill())
         .stroke(egui::Stroke::new(1.0, section_border()))
         .corner_radius(egui::CornerRadius::same(4))
@@ -709,6 +756,8 @@ fn btn_text(s: &str) -> Button<'static> {
 /// Главная отрисовка окна. Возвращает true, если нажата «Выход».
 pub fn draw(ui: &mut Ui, st: &mut SettingsState) -> bool {
     let mut close = false;
+    let full = ui.available_rect_before_wrap();
+    ui.painter().rect_filled(full, 0.0, app_bg());
     ui.set_width(ui.available_width());
 
     // ---------- шапка ----------
@@ -717,16 +766,16 @@ pub fn draw(ui: &mut Ui, st: &mut SettingsState) -> bool {
         ui.horizontal(|ui| {
             gear_icon(ui, 22.0);
             ui.add_space(4.0);
-            let rich = RichText::new("Параметры подключения и оформления").size(20.0);
+            let rich = RichText::new("Параметры подключения и оформления").size(fs(22.0));
             ui.add(egui::Label::new(rich).wrap());
         });
-        ui.add_space(2.0);
+        ui.add_space(10.0);
         ui.add(
             egui::Label::new(
                 RichText::new(
                     "Выберите порты, проверьте связь с приборами, настройте тестовый режим и оформление интерфейса.",
                 )
-                .size(13.0)
+                .size(fs(13.0))
                 .color(subtext()),
             )
             .wrap(),
@@ -742,30 +791,30 @@ pub fn draw(ui: &mut Ui, st: &mut SettingsState) -> bool {
         } else {
             "Тестовый режим выключен. Программа ожидает реальные весы и/или печь."
         };
-        ui.add(egui::Label::new(RichText::new(text).size(13.5).color(amber())).wrap());
+        ui.add(egui::Label::new(RichText::new(text).size(fs(13.5)).color(amber())).wrap());
     });
     ui.add_space(8.0);
 
     // ---------- быстрые действия ----------
-    ui.label(RichText::new("Быстрые действия").size(15.0).color(subtext()));
+    ui.label(RichText::new("Быстрые действия").size(fs(15.0)).color(subtext()));
     ui.add_space(2.0);
     ui.columns(3, |cols| {
         let w = cols[0].available_width();
-        if pointing(cols[0].add_sized([w, 42.0], soft_button("Сброс по умолчанию"))).clicked() {
+        if pointing(cols[0].add_sized([w, 48.0], soft_button("Сброс по умолчанию"))).clicked() {
             reset_defaults(st);
         }
         if st.autosave {
-            let btn = Button::new(RichText::new("Сохранить").size(15.0).color(disabled_text()))
+            let btn = Button::new(RichText::new("Сохранить").size(fs(15.0)).color(disabled_text()))
                 .fill(accent_dim())
                 .stroke(egui::Stroke::new(1.0, accent_dim_border()))
                 .corner_radius(egui::CornerRadius::same(4));
-            let _ = cols[1].add_sized([w, 42.0], btn);
-        } else if pointing(cols[1].add_sized([w, 42.0], soft_button("Сохранить"))).clicked() {
+            let _ = cols[1].add_sized([w, 48.0], btn);
+        } else if pointing(cols[1].add_sized([w, 48.0], soft_button("Сохранить"))).clicked() {
             if !st.jobs.contains(&Job::Save) {
                 st.jobs.push(Job::Save);
             }
         }
-        if pointing(cols[2].add_sized([w, 42.0], soft_button("Выход"))).clicked() {
+        if pointing(cols[2].add_sized([w, 48.0], soft_button("Выход"))).clicked() {
             close = true;
         }
     });
@@ -774,9 +823,11 @@ pub fn draw(ui: &mut Ui, st: &mut SettingsState) -> bool {
     ui.add_space(6.0);
     ui.columns(3, |cols| {
         let mut au = st.autosave;
-        if pointing(
-            cols[1].add(Checkbox::new(&mut au, RichText::new("Автосохранение").size(14.0))),
-        )
+        if pointing(dark_checkbox(
+            &mut cols[1],
+            &mut au,
+            Some("Автосохранение"),
+        ))
         .changed()
         {
             st.autosave = au;
@@ -793,7 +844,7 @@ pub fn draw(ui: &mut Ui, st: &mut SettingsState) -> bool {
                 rect.left_center() + vec2(10.0, 0.0),
                 egui::Align2::LEFT_CENTER,
                 "Автосохранение включено",
-                egui::FontId::proportional(13.0),
+                egui::FontId::proportional(fs(13.0)),
                 dark_on(),
             );
         }
@@ -804,45 +855,54 @@ pub fn draw(ui: &mut Ui, st: &mut SettingsState) -> bool {
             RichText::new(
                 "Корректные изменения применяются и записываются в config.yaml сразу после редактирования.",
             )
-            .size(12.0)
+            .size(fs(12.0))
             .color(subtext()),
         )
         .wrap(),
     );
     ui.add_space(8.0);
 
-    // ---------- вкладки ----------
-    egui::Frame::NONE
-        .fill(app_bg())
-        .stroke(egui::Stroke::new(1.0, section_border()))
-        .corner_radius(egui::CornerRadius::same(4))
-        .inner_margin(egui::Margin::same(6))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                for (i, name) in TABS.iter().enumerate() {
-                    let on = st.tab == i;
-                    let (fg, fill, stroke) = if on {
-                        (dark_on(), accent(), egui::Stroke::NONE)
-                    } else {
-                        (text(), soft_fill(), egui::Stroke::new(1.0, section_border()))
-                    };
-                    let btn = Button::new(RichText::new(*name).size(14.5).color(fg))
-                        .fill(fill)
-                        .stroke(stroke)
-                        .corner_radius(egui::CornerRadius::same(3));
-                    if pointing(ui.add_sized([120.0, 38.0], btn)).clicked() {
-                        st.tab = i;
-                    }
+    // ---------- вкладки: строгие прямоугольники вплотную, на сплошной линии ----------
+    let strip_w = ui.available_width();
+    let tab_h = 42.0;
+    let tab_w: Vec<f32> = TABS
+        .iter()
+        .map(|t| (btn_text_w(ui, t, 15.0) + 46.0).max(120.0))
+        .collect();
+    {
+        let strip_top = ui.cursor().top();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            for (i, name) in TABS.iter().enumerate() {
+                let on = st.tab == i;
+                let (fg, fill, stroke) = if on {
+                    (dark_on(), accent(), egui::Stroke::new(1.0, accent()))
+                } else {
+                    (text(), card(), egui::Stroke::new(1.0, frame_line()))
+                };
+                let btn = Button::new(RichText::new(*name).size(fs(15.0)).color(fg))
+                    .fill(fill)
+                    .stroke(stroke)
+                    .corner_radius(egui::CornerRadius::ZERO);
+                if pointing(ui.add_sized([tab_w[i], tab_h], btn)).clicked() {
+                    st.tab = i;
                 }
-            });
+            }
         });
-    ui.add_space(6.0);
+        let line_y = strip_top + tab_h + 4.0;
+        ui.painter().rect_filled(
+            egui::Rect::from_min_size(egui::pos2(ui.max_rect().left(), line_y), vec2(strip_w, 2.0)),
+            0.0,
+            frame_line(),
+        );
+        ui.add_space(10.0);
+    }
 
     // ---------- содержимое вкладки ----------
     let h = ui.available_height().max(140.0);
     let scroll_out = ScrollArea::vertical()
         .id_salt("settings_tab_scroll")
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .auto_shrink([false, false])
         .max_height(h)
         .show(ui, |ui| {
