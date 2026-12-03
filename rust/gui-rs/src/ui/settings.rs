@@ -438,6 +438,7 @@ fn cell_label(ui: &mut Ui, text: &str, w: f32, h: f32, size: f32, col: egui::Col
         vec2(w, h),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
+            ui.set_min_size(vec2(w, h));
             ui.add(egui::Label::new(RichText::new(text).size(fs(size)).color(col)).wrap());
         },
     );
@@ -445,6 +446,7 @@ fn cell_label(ui: &mut Ui, text: &str, w: f32, h: f32, size: f32, col: egui::Col
 
 fn hint_cell(ui: &mut Ui, text: &str, w: f32) {
     ui.allocate_ui_with_layout(vec2(w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.set_min_width(w);
         ui.add(egui::Label::new(RichText::new(text).size(fs(13.5)).color(subtext())).wrap());
     });
 }
@@ -462,20 +464,32 @@ fn row_widget(ui: &mut Ui, r: &Row, c3: (f32, f32, f32), st: &mut SettingsState)
         cell_label(ui, r.label, label_w, 34.0, 15.0, text());
         if r.check {
             let mut on = val == "true";
-            ui.allocate_ui_with_layout(
+            let (crect, _) = ui.allocate_exact_size(vec2(ctrl_w, 34.0), egui::Sense::hover());
+            let box_rect = egui::Rect::from_min_size(
+                crect.left_top() + vec2(0.0, 6.0),
+                vec2(22.0, 22.0),
+            );
+            let resp = ui.scope(|ui| {
+                let v = &mut ui.style_mut().visuals.widgets;
+                v.inactive.bg_fill = header_bg();
+                v.inactive.bg_stroke = egui::Stroke::new(1.0, widget_line());
+                v.hovered.bg_fill = hover_fill();
+                v.active.bg_fill = press_fill();
+                ui.put(box_rect, Checkbox::without_text(&mut on))
+            });
+            if pointing(resp.inner).changed() {
+                val = on.to_string();
+                changed = true;
+            }
+        } else if r.combo {
+            let cur = val.clone();
+            let cell = ui.allocate_ui_with_layout(
                 vec2(ctrl_w, 34.0),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    if pointing(dark_checkbox(ui, &mut on, None)).changed() {
-                        val = on.to_string();
-                        changed = true;
-                    }
-                },
-            );
-        } else if r.combo {
-            let cur = val.clone();
-            let resp = ComboBox::from_id_salt(("set_combo", r.key))
-                .width(ctrl_w - 8.0)
+                    ui.set_min_size(vec2(ctrl_w, 34.0));
+                    ComboBox::from_id_salt(("set_combo", r.key))
+                .width(ctrl_w - 12.0)
                 .height(30.0)
                 .selected_text(RichText::new(cur.clone()).size(fs(15.0)))
                 .show_ui(ui, |ui| {
@@ -489,16 +503,27 @@ fn row_widget(ui: &mut Ui, r: &Row, c3: (f32, f32, f32), st: &mut SettingsState)
                         }
                     }
                 })
-                .response;
-            store_combo_rect(resp.rect);
-            pointing(resp);
+                .response
+                },
+            )
+            .inner;
+            store_combo_rect(cell.rect);
+            pointing(cell);
         } else {
-            let resp = ui.add_sized(
-                vec2(ctrl_w, 32.0),
-                TextEdit::singleline(&mut val)
-                    .font(egui::FontId::proportional(fs(15.0)))
-                    .margin(egui::Margin::symmetric(9, 6)),
-            );
+            let resp = ui.allocate_ui_with_layout(
+                vec2(ctrl_w, 34.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_size(vec2(ctrl_w, 34.0));
+                    ui.add_sized(
+                        vec2(ctrl_w - 4.0, 32.0),
+                        TextEdit::singleline(&mut val)
+                            .font(egui::FontId::proportional(fs(15.0)))
+                            .margin(egui::Margin::symmetric(9, 6)),
+                    )
+                },
+            )
+            .inner;
             if resp.changed() {
                 changed = true;
             }
@@ -602,7 +627,15 @@ fn port_row(
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         cell_label(ui, title, label_w, 34.0, 15.0, text());
-        changed = port_combo(ui, title, value, ports, ctrl_w);
+        let cell = ui.allocate_ui_with_layout(
+            vec2(ctrl_w, 34.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_size(vec2(ctrl_w, 34.0));
+                port_combo(ui, title, value, ports, ctrl_w)
+            },
+        );
+        changed = cell.inner;
         hint_cell(ui, hint, hint_w);
     });
     ui.add_space(20.0);
@@ -739,6 +772,70 @@ fn devices_tab(ui: &mut Ui, st: &mut SettingsState) {
     ui.add_space(10.0);
 }
 
+static PPP_BASE_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static PPP_FACTOR_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn ui_factor() -> f32 {
+    let b = PPP_FACTOR_BITS.load(std::sync::atomic::Ordering::Relaxed);
+    if b == 0 {
+        1.0
+    } else {
+        f32::from_bits(b)
+    }
+}
+
+fn set_ui_factor(ui: &Ui, f: f32) {
+    let f = f.clamp(0.7, 1.8);
+    PPP_FACTOR_BITS.store(f.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    let base_bits = PPP_BASE_BITS.load(std::sync::atomic::Ordering::Relaxed);
+    let base = if base_bits == 0 {
+        let p = ui.ctx().pixels_per_point();
+        PPP_BASE_BITS.store(p.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        p
+    } else {
+        f32::from_bits(base_bits)
+    };
+    ui.ctx().set_pixels_per_point(base * f);
+    ui.ctx().request_repaint();
+}
+
+/// Блок «Размер шрифта»: кнопки меняют реальный масштаб интерфейса программы.
+fn font_scale_block(ui: &mut Ui) {
+    frame_section().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new("Размер шрифта").size(fs(17.0)).strong());
+        ui.add_space(10.0);
+        let (label_w, ctrl_w, hint_w) = cols3(ui.available_width());
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            cell_label(ui, "Масштаб интерфейса", label_w, 36.0, 15.0, text());
+            ui.allocate_ui_with_layout(
+                vec2(ctrl_w, 36.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if pointing(ui.add_sized([46.0, 34.0], soft_button("-"))).clicked() {
+                        set_ui_factor(ui, ui_factor() * 0.9);
+                    }
+                    if pointing(ui.add_sized([46.0, 34.0], soft_button("+"))).clicked() {
+                        set_ui_factor(ui, ui_factor() * 1.1);
+                    }
+                    let bw = btn_text_w(ui, "Сброс", 15.0) + 34.0;
+                    if pointing(ui.add_sized([bw, 34.0], btn_text("Сброс"))).clicked() {
+                        set_ui_factor(ui, 1.0);
+                    }
+                },
+            );
+            hint_cell(
+                ui,
+                "Этот блок дублирует управление размером шрифта из главного окна. Изменение применяется ко всей программе.",
+                hint_w,
+            );
+        });
+    });
+    ui.add_space(10.0);
+}
+
 fn btn_text_w(ui: &Ui, s: &str, size: f32) -> f32 {
     let galley = ui
         .painter()
@@ -838,7 +935,7 @@ pub fn draw(ui: &mut Ui, st: &mut SettingsState) -> bool {
             }
         }
         if st.autosave {
-            let (rect, _) = cols[2].allocate_exact_size(vec2(cols[2].available_width(), 28.0), egui::Sense::hover());
+            let (rect, _) = cols[2].allocate_exact_size(vec2(cols[2].available_width(), 32.0), egui::Sense::hover());
             cols[2].painter().rect_filled(rect, 3.0, accent());
             cols[2].painter().text(
                 rect.left_center() + vec2(10.0, 0.0),
@@ -862,75 +959,101 @@ pub fn draw(ui: &mut Ui, st: &mut SettingsState) -> bool {
     );
     ui.add_space(8.0);
 
-    // ---------- вкладки: строгие прямоугольники вплотную, на сплошной линии ----------
+    // ---------- вкладки: плоская лента ttk.Notebook вплотную к телу ----------
     let strip_w = ui.available_width();
-    let tab_h = 42.0;
+    let tab_h = 40.0;
     let tab_w: Vec<f32> = TABS
         .iter()
         .map(|t| (btn_text_w(ui, t, 15.0) + 46.0).max(120.0))
         .collect();
-    {
-        let strip_top = ui.cursor().top();
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            for (i, name) in TABS.iter().enumerate() {
-                let on = st.tab == i;
-                let (fg, fill, stroke) = if on {
-                    (dark_on(), accent(), egui::Stroke::new(1.0, accent()))
-                } else {
-                    (text(), card(), egui::Stroke::new(1.0, frame_line()))
-                };
-                let btn = Button::new(RichText::new(*name).size(fs(15.0)).color(fg))
-                    .fill(fill)
-                    .stroke(stroke)
+    let strip = ui
+        .scope(|ui| {
+            {
+                ui.style_mut().spacing.button_padding = egui::vec2(12.0, 2.0);
+                ui.style_mut().spacing.interact_size.y = 0.0;
+                let v = &mut ui.style_mut().visuals.widgets;
+                v.inactive.weak_bg_fill = card();
+                v.hovered.weak_bg_fill = hover_fill();
+                v.active.weak_bg_fill = press_fill();
+            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                for (i, name) in TABS.iter().enumerate() {
+                    let on = st.tab == i;
+                    let mut btn = Button::new(
+                        RichText::new(*name)
+                            .size(fs(15.0))
+                            .color(if on { dark_on() } else { text() }),
+                    )
+                    .stroke(egui::Stroke::NONE)
                     .corner_radius(egui::CornerRadius::ZERO);
-                if pointing(ui.add_sized([tab_w[i], tab_h], btn)).clicked() {
-                    st.tab = i;
+                    if on {
+                        btn = btn.fill(accent());
+                    }
+                    if pointing(ui.add_sized([tab_w[i], tab_h], btn)).clicked() {
+                        st.tab = i;
+                    }
                 }
-            }
-        });
-        let line_y = strip_top + tab_h + 4.0;
-        ui.painter().rect_filled(
-            egui::Rect::from_min_size(egui::pos2(ui.max_rect().left(), line_y), vec2(strip_w, 2.0)),
-            0.0,
-            frame_line(),
-        );
-        ui.add_space(10.0);
-    }
+            });
+        })
+        .response;
+    let _ = strip_w;
 
-    // ---------- содержимое вкладки ----------
-    let h = ui.available_height().max(140.0);
-    let scroll_out = ScrollArea::vertical()
-        .id_salt("settings_tab_scroll")
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
-        .auto_shrink([false, false])
-        .max_height(h)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            match st.tab {
-                0 => devices_tab(ui, st),
-                1 => section_block(ui, "Весы", &rows_scale(), "", st),
-                2 => section_block(
-                    ui,
-                    "Печь",
-                    &rows_furnace(),
-                    "Режим печи только для чтения. Отправка команд в контроллер из программы отключена, чтобы не конфликтовать с MCGS и не рисковать управлением печью.",
-                    st,
-                ),
-                3 => {
-                    section_block(ui, "Приложение", &rows_app(), "", st);
-                    section_block(ui, "Запись", &rows_log(), "", st);
-                }
-                _ => {
-                    section_block(ui, "Интерфейс", &rows_iface(), "", st);
-                    section_block(ui, "Интерфейс и файлы", &rows_font(), "", st);
-                }
-            }
-        });
-    SCROLL_OFFSET_BITS.store(
-        scroll_out.state.offset().y.to_bits(),
-        std::sync::atomic::Ordering::Relaxed,
+    // ---------- тело вкладки: рамка начинается ровно от низа ленты ----------
+    let body = egui::Rect::from_min_max(
+        egui::pos2(ui.max_rect().left(), strip.rect.bottom() - 1.0),
+        egui::pos2(ui.max_rect().right(), ui.max_rect().bottom()),
     );
+    ui.painter().rect_filled(body, 0.0, app_bg());
+    ui.painter().rect_stroke(
+        body,
+        0.0,
+        egui::Stroke::new(1.0, frame_line()),
+        egui::StrokeKind::Inside,
+    );
+    let inner = body.shrink(3.0);
+    {
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(inner)
+                .layout(*ui.layout()),
+        );
+        child.set_width(inner.width());
+        let scroll_out = ScrollArea::vertical()
+            .id_salt("settings_tab_scroll")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            .auto_shrink([false, false])
+            .max_height(inner.height())
+            .show(&mut child, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add_space(10.0);
+                match st.tab {
+                    0 => devices_tab(ui, st),
+                    1 => section_block(ui, "Весы", &rows_scale(), "", st),
+                    2 => section_block(
+                        ui,
+                        "Печь",
+                        &rows_furnace(),
+                        "Режим печи только для чтения. Отправка команд в контроллер из программы отключена, чтобы не конфликтовать с MCGS и не рисковать управлением печью.",
+                        st,
+                    ),
+                    3 => {
+                        section_block(ui, "Приложение", &rows_app(), "", st);
+                        section_block(ui, "Запись", &rows_log(), "", st);
+                    }
+                    _ => {
+                        font_scale_block(ui);
+                        section_block(ui, "Интерфейс и файлы", &rows_iface(), "", st);
+                    }
+                }
+            });
+        SCROLL_OFFSET_BITS.store(
+            scroll_out.state.offset().y.to_bits(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+    ui.allocate_rect(body, egui::Sense::hover());
+    ui.spacing_mut().item_spacing.y = 10.0;
 
     close
 }
