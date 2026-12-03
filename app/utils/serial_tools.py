@@ -217,3 +217,36 @@ def format_port_listing(ports: list[PortInfo]) -> str:
 def port_exists(port_name: str) -> bool:
     wanted = port_name.strip().upper()
     return any(port.device.strip().upper() == wanted for port in list_available_ports())
+
+
+def usb_signature_from_hwid(hwid: str) -> str | None:
+    """Извлечь подпись 'XXXX:YYYY' (VID:PID) из hwid pyserial на Windows.
+
+    Пример hwid: 'VID:PID=1A86:7523+SERIAL=5+LOCATION=1-1.3'.
+    Подпись нужна, чтобы найти то же USB-устройство после переезда на другой COM.
+    """
+    if not hwid:
+        return None
+    for token in hwid.replace(";", " ").replace("+", " ").split():
+        if token.upper().startswith("VID:PID="):
+            signature = token.split("=", 1)[1].strip().upper()
+            return signature or None
+    return None
+
+
+def find_ports_with_signature(signature: str, *, exclude: str = "") -> list[PortInfo]:
+    """COM-порты с той же USB-подписью (не считая исключённого).
+
+    Возвращает кандидатов на «переезд» устройства весов после USB-сбоя.
+    """
+    if not signature:
+        return []
+    exclude_upper = exclude.strip().upper()
+    matches: list[PortInfo] = []
+    for port in list_available_ports():
+        if port.device.strip().upper() == exclude_upper:
+            continue
+        port_signature = usb_signature_from_hwid(port.hwid or "")
+        if port_signature and port_signature == signature.upper():
+            matches.append(port)
+    return matches

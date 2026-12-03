@@ -65,13 +65,17 @@ impl ComPort {
             StopBits::One
         };
 
-        let port = serialport::new(&settings.port, settings.baudrate)
+        // \.\COMxx собирает сам драйвер serialport; нам важно отдать чистое имя
+        // без префикса (иначе он удвоится), а путь проверяем в device_path().
+        let name = normalize_port(&settings.port);
+        let port = serialport::new(&name, settings.baudrate)
             .data_bits(data_bits)
             .parity(parity)
             .stop_bits(stop_bits)
             .timeout(settings.timeout)
+            .dtr_on_open(true)
             .open()
-            .map_err(|e| format!("{}: {}", settings.port, e))?;
+            .map_err(|e| format!("{}: {}", name, e))?;
 
         Ok(Self {
             inner: port,
@@ -159,23 +163,183 @@ impl ComPort {
     }
 }
 
-/// Список доступных COM-портов (для автопоиска и подсказок в интерфейсе).
+/// Имя порта без префикса \.\ и пробелов.
+pub fn normalize_port(name: &str) -> String {
+    let t = name.trim();
+    let t = t.strip_prefix("\\\\.\\").unwrap_or(t);
+    t.trim().to_string()
+}
+
+/// Win32-путь для CreateFile: для COMxx — \.\COMxx (обязательно для COM10+).
+pub fn device_path(name: &str) -> String {
+    let n = normalize_port(name);
+    let up = n.to_ascii_uppercase();
+    if up.starts_with("COM")
+        && up.len() > 3
+        && up[3..].chars().all(|c| c.is_ascii_digit())
+    {
+        format!("\\\\.\\{n}")
+    } else {
+        n
+    }
+}
+
+/// "USB Serial Port (COM6)" -> ("COM6", "USB Serial Port").
+pub fn split_friendly(friendly: &str) -> Option<(String, String)> {
+    let l = friendly.rfind('(')?;
+    let r = friendly.rfind(')')?;
+    if r <= l {
+        return None;
+    }
+    let inside = friendly[l + 1..r].trim().to_ascii_uppercase();
+    if !inside.starts_with("COM") || inside.len() <= 3 {
+        return None;
+    }
+    if !inside[3..].chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some((inside, friendly[..l].trim().to_string()))
+}
+
+#[cfg(windows)]
+mod winports {
+    use std::os::windows::ffi::OsStringExt;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct Guid {
+        pub d1: u32,
+        pub d2: u16,
+        pub d3: u16,
+        pub d4: [u8; 8],
+    }
+
+    const GUID_DEVCLASS_PORTS: Guid = Guid {
+        d1: 0x4d36e978,
+        d2: 0xe325,
+        d3: 0x11ce,
+        d4: [0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18],
+    };
+    const ZERO_GUID: Guid = Guid { d1: 0, d2: 0, d3: 0, d4: [0; 8] };
+
+    #[repr(C)]
+    struct SpDevInfoData {
+        cb_size: u32,
+        class_guid: Guid,
+        dev_inst: u32,
+        reserved: usize,
+    }
+
+    #[link(name = "setupapi")]
+    unsafe extern "system" {
+        fn SetupDiGetClassDevsW(
+            class_guid: *const Guid,
+            enumerator: *const u16,
+            parent: isize,
+            flags: u32,
+        ) -> isize;
+        fn SetupDiEnumDeviceInfo(set: isize, index: u32, data: *mut SpDevInfoData) -> i32;
+        fn SetupDiGetDeviceRegistryPropertyW(
+            set: isize,
+            data: *mut SpDevInfoData,
+            property: u32,
+            reg_type: *mut u32,
+            buffer: *mut u8,
+            size: u32,
+            required: *mut u32,
+        ) -> i32;
+        fn SetupDiDestroyDeviceInfoList(set: isize) -> i32;
+    }
+
+    const DIGCF_PRESENT: u32 = 0x2;
+    const SPDRP_FRIENDLYNAME: u32 = 0xC;
+    const INVALID: isize = -1;
+
+    /// Дружественные имена устройств класса Ports ("USB Serial Port (COM6)").
+    pub fn friendly_names() -> Vec<String> {
+        let mut out = Vec::new();
+        unsafe {
+            let set = SetupDiGetClassDevsW(&GUID_DEVCLASS_PORTS, std::ptr::null(), 0, DIGCF_PRESENT);
+            if set == INVALID {
+                return out;
+            }
+            let mut idx = 0u32;
+            loop {
+                let mut data = SpDevInfoData {
+                    cb_size: std::mem::size_of::<SpDevInfoData>() as u32,
+                    class_guid: ZERO_GUID,
+                    dev_inst: 0,
+                    reserved: 0,
+                };
+                if SetupDiEnumDeviceInfo(set, idx, &mut data) == 0 {
+                    break;
+                }
+                let mut buf = [0u16; 512];
+                let mut need = 0u32;
+                let ok = SetupDiGetDeviceRegistryPropertyW(
+                    set,
+                    &mut data,
+                    SPDRP_FRIENDLYNAME,
+                    std::ptr::null_mut(),
+                    buf.as_mut_ptr() as *mut u8,
+                    (buf.len() * 2) as u32,
+                    &mut need,
+                );
+                if ok != 0 {
+                    let len = buf.iter().position(|&c| c == 0).unwrap_or(0);
+                    if len > 0 {
+                        let s: std::ffi::OsString =
+                            std::ffi::OsString::from_wide(&buf[..len]);
+                        out.push(s.to_string_lossy().to_string());
+                    }
+                }
+                idx += 1;
+            }
+            SetupDiDestroyDeviceInfoList(set);
+        }
+        out
+    }
+}
+
+/// Список доступных COM-портов: (имя, описание) для автопоиска и ComboBox.
 pub fn list_ports() -> Vec<(String, String)> {
-    serialport::available_ports()
+    let mut list: Vec<(String, String)> = serialport::available_ports()
         .unwrap_or_default()
         .into_iter()
         .map(|p| {
             let label = match &p.port_type {
                 serialport::SerialPortType::UsbPort(info) => {
-                    let vid = info.vid;
-                    let pid = info.pid;
-                    format!("USB {:04X}:{:04X}", vid, pid)
+                    format!("USB {:04X}:{:04X}", info.vid, info.pid)
                 }
                 _ => String::new(),
             };
-            (p.port_name, label)
+            (normalize_port(&p.port_name), label)
         })
-        .collect()
+        .collect();
+
+    #[cfg(windows)]
+    {
+        let names = winports::friendly_names();
+        for (name, desc) in list.iter_mut() {
+            if let Some((_, d)) = names
+                .iter()
+                .filter_map(|f| split_friendly(f))
+                .find(|(n, _)| n == name)
+            {
+                if !d.is_empty() {
+                    *desc = d;
+                }
+            }
+        }
+    }
+
+    list.sort_by_key(|(n, _)| {
+        n.to_ascii_uppercase()
+            .strip_prefix("COM")
+            .and_then(|x| x.parse::<u32>().ok())
+            .unwrap_or(u32::MAX)
+    });
+    list
 }
 
 #[cfg(test)]
@@ -195,5 +359,35 @@ mod tests {
     fn open_missing_port_returns_error() {
         let s = PortSettings::scale("COM253", 9600, 0.1);
         assert!(ComPort::open(s).is_err());
+    }
+
+    #[test]
+    fn win_device_path_for_high_com() {
+        assert_eq!(device_path("COM20"), "\\\\.\\COM20");
+        assert_eq!(device_path("com6"), "\\\\.\\com6");
+        assert_eq!(normalize_port(" \\\\.\\COM20 "), "COM20");
+        assert_eq!(device_path("ttyUSB0"), "ttyUSB0");
+    }
+
+    #[test]
+    fn friendly_name_parsing() {
+        assert_eq!(
+            split_friendly("USB Serial Port (COM6)"),
+            Some(("COM6".to_string(), "USB Serial Port".to_string()))
+        );
+        assert_eq!(
+            split_friendly("Prolific USB-to-Serial Comm Port (COM20)"),
+            Some(("COM20".to_string(), "Prolific USB-to-Serial Comm Port".to_string()))
+        );
+        assert_eq!(split_friendly("Bluetooth Link"), None);
+        assert_eq!(split_friendly("Port (COM)"), None);
+    }
+
+    #[test]
+    fn list_ports_does_not_panic() {
+        let ports = list_ports();
+        for (name, _) in ports {
+            assert!(name.to_ascii_uppercase().starts_with("COM") || !name.is_empty());
+        }
     }
 }

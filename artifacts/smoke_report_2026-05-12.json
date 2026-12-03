@@ -1,0 +1,50 @@
+{
+  "timestamp": "2026-05-12T13:46:44",
+  "total": 8,
+  "passed": 8,
+  "failed": 0,
+  "results": [
+    {
+      "name": "1_smoke_start",
+      "ok": true,
+      "details": "App started, main window exists."
+    },
+    {
+      "name": "2_zoom_button",
+      "ok": true,
+      "details": "Button text is 'Приблизить' and toggle works."
+    },
+    {
+      "name": "3_dtg_vs_t",
+      "ok": true,
+      "details": "Rendered with 6659 points; screenshot: artifacts\\dtg_vs_t_smoke_2026-05-12.png"
+    },
+    {
+      "name": "4_edit_main_time",
+      "ok": true,
+      "details": "Primary time edited in selected display format."
+    },
+    {
+      "name": "5_edit_seconds_bidirectional",
+      "ok": true,
+      "details": "Bidirectional sync between timestamp and elapsed seconds works."
+    },
+    {
+      "name": "6_invalid_input",
+      "ok": true,
+      "details": "Invalid inputs are rejected safely without crash."
+    },
+    {
+      "name": "7_engine_safety",
+      "ok": true,
+      "details": "Time edits are safely blocked while engine is running."
+    },
+    {
+      "name": "8_regression",
+      "ok": true,
+      "details": "Legacy load, key views, export/import and autosave are operational."
+    }
+  ],
+  "screenshot": "artifacts\\dtg_vs_t_smoke_2026-05-12.png",
+  "hardware_check": "RS-485/Modbus real hardware not tested in this environment."
+}

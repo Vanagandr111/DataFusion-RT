@@ -906,11 +906,12 @@ class LabForgeApp(tk.Tk):
         )
         self.calc_stage_button.pack(fill="x", pady=(0, self._pad_y(5)))
         ToolTip(self.calc_stage_button, "Подсветить найденный диапазон стадий процесса.", placement="left")
-        self.calc_dtg_vs_temp_button = self._make_plot_tool_button(
-            calculations_body, "DTG vs T", self.set_plot_mode_dtg_vs_temp, width=12
+        # Вместо «DTG vs T» — расчёт производной температуры (dT/dt).
+        self.calc_derivative_button = self._make_plot_tool_button(
+            calculations_body, "Производная", self.set_plot_mode_dtdt, width=12
         )
-        self.calc_dtg_vs_temp_button.pack(fill="x", pady=(0, self._pad_y(5)))
-        ToolTip(self.calc_dtg_vs_temp_button, "DTG по температуре.", placement="left")
+        self.calc_derivative_button.pack(fill="x", pady=(0, self._pad_y(5)))
+        ToolTip(self.calc_derivative_button, "Скорость изменения температуры dT/dt, °C/мин.", placement="left")
         self.calc_normalize_button = self._make_plot_tool_button(
             calculations_body, "Нормал.", self.toggle_calc_normalization, width=12
         )
@@ -920,7 +921,7 @@ class LabForgeApp(tk.Tk):
         # сначала английские режимы, затем русские кнопки.
         ordered_calc_widgets = [
             dtg_row,  # DTG + шестерёнка
-            self.calc_dtg_vs_temp_button,
+            self.calc_derivative_button,
             self.calc_markers_button,
             self.calc_dtg_abs_button,
             self.calc_normalize_button,
@@ -4522,6 +4523,7 @@ class LabForgeApp(tk.Tk):
             "markers": tk.BooleanVar(value=False),
             "dtg": tk.BooleanVar(value=True),
             "extra": tk.BooleanVar(value=True),
+            "kinetics": tk.BooleanVar(value=True),
             "furnace": tk.BooleanVar(value=True),
             "mass": tk.BooleanVar(value=True),
         }
@@ -4541,6 +4543,7 @@ class LabForgeApp(tk.Tk):
             ("markers", "Расчёты A/B"),
             ("dtg", "DTG-анализ"),
             ("extra", "Доп. анализ"),
+            ("kinetics", "Кинетика (стадии, k)"),
             ("furnace", "Данные печи"),
             ("mass", "Данные весов"),
         ):
@@ -4557,9 +4560,11 @@ class LabForgeApp(tk.Tk):
         notebook.grid(row=1, column=0, sticky="nsew", pady=(self._pad_y(10), 0))
         self.summary_notebook = notebook
         self.summary_analysis_tab = self._build_scrollable_summary_page(notebook)
+        self.summary_kinetics_tab = self._build_scrollable_summary_page(notebook)
         self.summary_furnace_tab = self._build_scrollable_summary_page(notebook)
         self.summary_mass_tab = self._build_scrollable_summary_page(notebook)
         notebook.add(self.summary_analysis_tab["container"], text="Расчёты")
+        notebook.add(self.summary_kinetics_tab["container"], text="Кинетика")
         notebook.add(self.summary_furnace_tab["container"], text="Данные печи")
         notebook.add(self.summary_mass_tab["container"], text="Данные весов")
 
@@ -5406,6 +5411,11 @@ class LabForgeApp(tk.Tk):
         self._set_plot_button_selected(
             self.calc_dtg_button, self.plotter.view_mode == LivePlotter.VIEW_DTG
         )
+        if hasattr(self, "calc_derivative_button"):
+            self._set_plot_button_selected(
+                self.calc_derivative_button,
+                self.plotter.view_mode == LivePlotter.VIEW_DTDT,
+            )
         if hasattr(self, "calc_dtg_abs_button"):
             self._set_plot_button_selected(
                 self.calc_dtg_abs_button, self.plotter.dtg_abs_enabled
@@ -6015,6 +6025,7 @@ class LabForgeApp(tk.Tk):
         include_marker_block: bool,
         include_dtg: bool,
         include_extra: bool,
+        include_kinetics: bool,
         include_furnace: bool,
         include_mass: bool,
     ) -> str:
@@ -6055,6 +6066,14 @@ class LabForgeApp(tk.Tk):
                 f"Стадии: {summary['stage_range']}",
                 "",
             ])
+        if include_kinetics:
+            for sec_title, sec_hint, specs in self.plotter.kinetics_summary():
+                analysis_lines.append(sec_title)
+                analysis_lines.append(sec_hint)
+                for spec_title, spec_value, spec_hint in specs:
+                    analysis_lines.append(f"{spec_title}: {spec_value}")
+                    analysis_lines.append(f"    {spec_hint}")
+                analysis_lines.append("")
         if include_furnace:
             analysis_lines.extend([
                 "Данные печи",
@@ -6203,6 +6222,7 @@ class LabForgeApp(tk.Tk):
             marker_block_enabled = bool(self.summary_section_vars["markers"].get())
             dtg_enabled = bool(self.summary_section_vars["dtg"].get())
             extra_enabled = bool(self.summary_section_vars["extra"].get())
+            kinetics_enabled = bool(self.summary_section_vars["kinetics"].get())
             furnace_enabled = bool(self.summary_section_vars["furnace"].get())
             mass_enabled = bool(self.summary_section_vars["mass"].get())
         else:
@@ -6210,6 +6230,7 @@ class LabForgeApp(tk.Tk):
             marker_block_enabled = self.plotter.markers_enabled
             dtg_enabled = True
             extra_enabled = True
+            kinetics_enabled = True
             furnace_enabled = True
             mass_enabled = True
         summary = self.plotter.calculation_summary()
@@ -6296,6 +6317,10 @@ class LabForgeApp(tk.Tk):
         ]
         self._render_summary_sections(self.summary_analysis_tab, analysis_sections)
         self._render_summary_sections(
+            self.summary_kinetics_tab,
+            self.plotter.kinetics_summary() if kinetics_enabled else [],
+        )
+        self._render_summary_sections(
             self.summary_furnace_tab,
             [("Параметры печи", "Сводка нагрева и стабилизации камеры.", furnace_specs)] if furnace_enabled else [],
         )
@@ -6313,6 +6338,7 @@ class LabForgeApp(tk.Tk):
             include_marker_block=marker_block_enabled,
             include_dtg=dtg_enabled,
             include_extra=extra_enabled,
+            include_kinetics=kinetics_enabled,
             include_furnace=furnace_enabled,
             include_mass=mass_enabled,
         )

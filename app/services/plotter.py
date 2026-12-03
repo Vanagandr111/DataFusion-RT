@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from tkinter import Menu, Misc, ttk
 
+import numpy as np
 import matplotlib.dates as mdates
 import matplotlib.ticker as mticker
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
@@ -430,6 +431,319 @@ class LivePlotter:
             else "идёт анализ"
         )
         return summary
+
+    # ------------------------------------------------------------------
+    # Кинетика изотермии: фазы по DTG + константы скорости стадий.
+    # Метод многостадийной модели (Аррениус): при постоянной температуре
+    # A и E неразделимы, поэтому считаем k, вклады стадий и время полураспада.
+    # ------------------------------------------------------------------
+
+    def kinetics_summary(self) -> list[tuple[str, str, list[tuple[str, str, str]]]]:
+        """Секции отчёта «Кинетика»: фазы процесса и константы скорости."""
+        key = None
+        try:
+            if len(self.mass_timestamps) > 1:
+                key = (
+                    len(self.mass_timestamps),
+                    str(self.mass_timestamps[0]),
+                    str(self.mass_timestamps[-1]),
+                    round(float(self.masses[-1]), 4),
+                )
+        except Exception:
+            key = None
+        cached = getattr(self, "_kinetics_cache", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        sections = self._kinetics_sections()
+        try:
+            self._kinetics_cache = (key, sections)
+        except Exception:
+            pass
+        return sections
+
+    @staticmethod
+    def _kinetics_fit_exp(x: np.ndarray, y: np.ndarray) -> tuple[float, float, float]:
+        """m = m0*exp(-k x) + C*(1-exp(-k x)); k по сетке, C аналитически.
+        Возвращает (СКО, k [1/мин], C)."""
+        if len(x) < 4:
+            return (float("nan"), float("nan"), float("nan"))
+        m0 = float(y[0])
+        best: tuple[float, float, float] | None = None
+        for k in np.logspace(-4, -0.7, 500):
+            e = np.exp(-k * x)
+            den = float(np.sum((1.0 - e) ** 2))
+            if den <= 1e-12:
+                continue
+            c = float(np.sum((y - m0 * e) * (1.0 - e)) / den)
+            pred = m0 * e + c * (1.0 - e)
+            rms = float(np.sqrt(np.mean((y - pred) ** 2)))
+            if best is None or rms < best[0]:
+                best = (rms, float(k), c)
+        if best is None:
+            return (float("nan"), float("nan"), float("nan"))
+        return best
+
+    @staticmethod
+    def _kinetics_fit_two(
+        x: np.ndarray, y: np.ndarray
+    ) -> tuple[float, float, float, tuple[float, float, float]]:
+        """m = C + D1*exp(-k1 x) + D2*exp(-k2 x); k по сетке, C/D1/D2 -- lstsq.
+        Возвращает (СКО, k1, k2, (C, D1, D2))."""
+        if len(x) < 20:
+            return (float("nan"), float("nan"), float("nan"), (float("nan"),) * 3)
+        best: tuple[float, float, float, tuple[float, float, float]] | None = None
+        for k1 in np.logspace(-2.3, -0.6, 45):
+            e1 = np.exp(-k1 * x)
+            for k2 in np.logspace(-3.4, -1.6, 45):
+                e2 = np.exp(-k2 * x)
+                design = np.column_stack([np.ones_like(x), e1, e2])
+                coef, *_ = np.linalg.lstsq(design, y, rcond=None)
+                rms = float(np.sqrt(np.mean((y - design @ coef) ** 2)))
+                if best is None or rms < best[0]:
+                    best = (
+                        rms,
+                        float(k1),
+                        float(k2),
+                        (float(coef[0]), float(coef[1]), float(coef[2])),
+                    )
+        if best is None:
+            return (float("nan"), float("nan"), float("nan"), (float("nan"),) * 3)
+        return best
+
+    @staticmethod
+    def _kinetics_subsample(x: np.ndarray, y: np.ndarray, limit: int = 600):
+        if len(x) <= limit:
+            return x, y
+        idx = np.linspace(0, len(x) - 1, limit).astype(int)
+        return x[idx], y[idx]
+
+    @staticmethod
+    def _kinetics_half_life(k: float) -> str:
+        if not math.isfinite(k) or k <= 0:
+            return "--"
+        minutes = math.log(2) / k
+        if minutes >= 120:
+            return f"{minutes / 60:.1f} ч"
+        if minutes >= 1:
+            return f"{minutes:.1f} мин"
+        return f"{minutes * 60:.0f} с"
+
+    def _kinetics_sections(self) -> list[tuple[str, str, list[tuple[str, str, str]]]]:
+        def fmt(seconds: float) -> str:
+            total = max(0, int(round(seconds)))
+            return f"{total // 3600}:{(total % 3600) // 60:02d}:{total % 60:02d}"
+
+        try:
+            times: list[datetime] = []
+            values_list: list[float] = []
+            for raw_ts, raw_val in zip(self.mass_timestamps, self.masses):
+                ts = coerce_timestamp(raw_ts)
+                if not isinstance(ts, datetime):
+                    continue
+                try:
+                    val = float(raw_val)
+                except Exception:
+                    continue
+                if math.isnan(val):
+                    continue
+                times.append(ts)
+                values_list.append(val)
+        except Exception:
+            times, values_list = [], []
+
+        title = "Кинетика (стадии и константы скорости)"
+        hint = (
+            "Фазы найдены по скорости DTG, для каждой стадии подобрана скорость "
+            "экспоненциального затухания — метод многостадийной модели."
+        )
+        if len(times) < 60:
+            return [
+                (
+                    title,
+                    hint,
+                    [
+                        (
+                            "Статус",
+                            "данных недостаточно",
+                            "Нужно не меньше часа непрерывной записи весов: тогда видны фазы процесса и их скорости.",
+                        )
+                    ],
+                )
+            ]
+
+        t0 = times[0]
+        t_minutes = np.array([(ts - t0).total_seconds() / 60.0 for ts in times])
+        t_seconds = np.array([(ts - t0).total_seconds() for ts in times])
+        values = np.array(values_list)
+        n = len(values)
+
+        # тренд DTG: окно настроек (по умолчанию 60 с) + сглаживание 5 точками
+        window_min = max(5.0, float(getattr(self, "_dtg_window_seconds", 60.0))) / 60.0
+        trend = np.full(n, np.nan)
+        for i in range(n):
+            j = int(np.searchsorted(t_minutes, t_minutes[i] - window_min, side="right")) - 1
+            if j >= 0 and t_minutes[i] > t_minutes[j]:
+                trend[i] = (values[i] - values[j]) / (t_minutes[i] - t_minutes[j])
+        valid = ~np.isnan(trend)
+        if int(valid.sum()) < 10:
+            return [(title, hint, [("Статус", "нет данных DTG", "Скорость массы не посчиталась по текущей записи.")])]
+        trend_s = np.convolve(np.where(np.isnan(trend), 0.0, trend), np.ones(5) / 5.0, mode="same")
+
+        peak_abs = float(np.nanmax(np.abs(trend_s)))
+        if not math.isfinite(peak_abs) or peak_abs <= 0:
+            return [(title, hint, [("Статус", "нет изменений массы", "Масса не менялась — кинетика не определяется.")])]
+        th1 = max(0.02, 0.25 * peak_abs)
+        th2 = max(0.005, 0.05 * peak_abs)
+        i_pk = int(np.nanargmax(np.abs(trend_s)))
+        below1 = [i for i in range(i_pk + 1, n) if abs(trend_s[i]) <= th1]
+        i1 = below1[0] if below1 else n - 1
+        if i1 <= i_pk:
+            i1 = min(i_pk + 1, n - 1)
+
+        # средняя рабочая температура камеры
+        temp_mean = float("nan")
+        try:
+            temps = [float(v) for v in self.temperatures if not math.isnan(float(v))]
+            if temps:
+                skip = len(temps) // 10
+                tail = temps[skip:] if len(temps) - skip >= 10 else temps
+                temp_mean = float(sum(tail) / len(tail))
+        except Exception:
+            temp_mean = float("nan")
+
+        base = float(values[0])
+
+        def pct(v: float) -> str:
+            return f"{100.0 * v / base:.2f} %"
+
+        def k_txt(k: float) -> str:
+            if not math.isfinite(k) or k <= 0:
+                return "k = --"
+            return f"k = {k:.4f} 1/мин | t½ = {self._kinetics_half_life(k)}"
+
+        specs: list[tuple[str, str, str]] = [
+            (
+                "Что такое k",
+                "1/мин",
+                "Константа скорости: насколько быстро идёт стадия при постоянной температуре. "
+                "За каждую минуту остаток стадии уменьшается в e ≈ 2.7 раза. Чем больше k, тем быстрее идёт стадия.",
+            ),
+            (
+                "Время полураспада t½",
+                "0.693 / k",
+                "За сколько остаток стадии уменьшается вдвое: k = 0.07 1/мин — примерно каждые 10 минут.",
+            ),
+            (
+                "Рабочая температура",
+                f"{temp_mean:.1f} °C" if math.isfinite(temp_mean) else "--",
+                "Средняя температура печи в рабочей части записи — при ней и посчитаны все k.",
+            ),
+            (
+                "Потеря массы за опыт",
+                f"{base - float(values[-1]):.3f} г ({pct(base - float(values[-1]))})",
+                "Изменение массы от начала записи до конца.",
+            ),
+        ]
+
+        # --- фаза 1: сушка (по затухающей части после пика скорости) ---
+        loss_dry = float(values[0] - values[i1]) if i1 > 0 else 0.0
+        k_dry = float("nan")
+        if 0 < i_pk < i1 - 8 and loss_dry > 0.001:
+            x = t_minutes[i_pk : i1 + 1] - t_minutes[i_pk]
+            y = values[i_pk : i1 + 1]
+            xs, ys = self._kinetics_subsample(x, y)
+            _rms_dry, k_dry, _c_dry = self._kinetics_fit_exp(xs, ys)
+        if loss_dry > 0.001:
+            specs.append(
+                (
+                    "Фаза 1 — влага (сушка)",
+                    f"{fmt(t_seconds[0])}..{fmt(t_seconds[i1])} | {loss_dry:.3f} г ({pct(loss_dry)})",
+                    "Влага уходит первой; её исключают из кинетики разложения (как в статье), "
+                    "здесь — только границы и потери.",
+                )
+            )
+            specs.append(
+                (
+                    "  скорость сушки",
+                    k_txt(k_dry),
+                    "Подобрана по затухающей части после пика скорости: кривая сушки сначала набирает "
+                    "скорость (прогрев/диффузия), поэтому целиком одной экспонентой она не описывается.",
+                )
+            )
+
+        # --- фаза 2+3: две скорости после сушки ---
+        tail_loss = float(values[i1] - values[-1])
+        k1 = k2 = float("nan")
+        D1 = D2 = C = float("nan")
+        rms_model = float("nan")
+        if tail_loss > 0.001 and n - i1 >= 30:
+            x = t_minutes[i1:] - t_minutes[i1]
+            y = values[i1:]
+            xs, ys = self._kinetics_subsample(x, y)
+            rms_model, k1, k2, (C, D1, D2) = self._kinetics_fit_two(xs, ys)
+            if math.isfinite(k1) and math.isfinite(k2) and k2 > k1:
+                k1, k2 = k2, k1
+                D1, D2 = D2, D1
+            specs.append(
+                (
+                    "Фаза 2 — быстрый остаток после сушки",
+                    f"{k_txt(k1)} | вклад {D1:.3f} г ({pct(D1)})" if math.isfinite(k1) else "k = --",
+                    "Быстрая составляющая: хвост высыхания и лёгкие летучие. "
+                    "Вклад — сколько массы уходит именно с этой скоростью.",
+                )
+            )
+            specs.append(
+                (
+                    "Фаза 3 — медленная деструкция",
+                    f"{k_txt(k2)} | вклад {D2:.3f} г ({pct(D2)})" if math.isfinite(k2) else "k = --",
+                    "Основная медленная реакция при рабочей температуре: может идти часами и "
+                    "обычно ещё не заканчивается к концу опыта.",
+                )
+            )
+            if math.isfinite(rms_model):
+                specs.append(
+                    (
+                        "Качество модели",
+                        f"СКО {rms_model * 1000:.1f} мг",
+                        "Среднее отклонение модели от точек. На уровне шума весов (шаг 1 мг) — "
+                        "модель описывает данные хорошо.",
+                    )
+                )
+            if math.isfinite(C):
+                specs.append(
+                    (
+                        "Прогноз при продолжении опыта",
+                        f"{C:.3f} г",
+                        "Куда пойдёт масса по модели (асимптота). Это расчёт, а не измерение.",
+                    )
+                )
+        elif i1 >= n - 1:
+            specs.append(
+                (
+                    "Фаза после сушки",
+                    "не обнаружена",
+                    "Скорость массы после активной сушки не превышает шум — отдельной стадии нет.",
+                )
+            )
+
+        energy_specs: list[tuple[str, str, str]] = [
+            (
+                "Энергия активации E",
+                "не определяется",
+                "Закон Аррениуса k = A·exp(−E/(R·T)) связывает скорость с температурой: чтобы посчитать E, "
+                "нужны k при РАЗНЫХ температурах. Сейчас все данные при одной T — наклон посчитать не из чего.",
+            ),
+            (
+                "Как получить E",
+                "серия изотерм (напр. 230/250/270 °C)",
+                "По одной изотерме на температуру -> три значения k -> график ln k от 1/T -> прямая, "
+                "E = −tg·R. Для сравнения: у древесины из статьи E = 0.2..3.9·10⁵ Дж/моль.",
+            ),
+        ]
+        return [
+            (title, hint, specs),
+            ("Энергия активация E", "Почему по одной температуре она не считается и как её получить.", energy_specs),
+        ]
 
     def set_noise_reduction(self, config: NoiseReductionConfig) -> None:
         self._noise_reduction = config

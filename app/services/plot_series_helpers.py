@@ -397,3 +397,25 @@ def append_series_sample(
         return
     target_timestamps.append(timestamp)
     target_values.append(raw_value if raw_value is not None else math.nan)
+# >>> rust-anything: services-rs is on. `rust-anything disable ../../rust/services-rs` removes this block.
+def _rust_anything_services_rs():
+    import importlib, os, sys
+    mode = os.environ.get("RUST_ANYTHING_MODE")
+    if mode == "old" or os.environ.get("RUST_ANYTHING_UNIT_SERVICES") == "original":
+        return
+    at = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../rust/services-rs/python"))
+    sys.path.insert(0, at)
+    try:
+        native = importlib.import_module("services_rs")
+    except ImportError:
+        if mode == "new":
+            raise
+        return
+    finally:
+        sys.path.remove(at)
+    globals().update({name: getattr(native, name) for name in ["coerce_timestamp", "format_timestamp", "smooth_values", "first_finite", "last_finite", "first_finite_index", "last_finite_index", "normalize_mass_values", "series_values", "mass_series_values", "delta_values", "dtg_values", "cumulative_dtg_values", "dtg_trend_values", "detect_dtg_peaks", "append_series_sample"]})
+
+
+_rust_anything_services_rs()
+del _rust_anything_services_rs
+# <<< rust-anything: services-rs

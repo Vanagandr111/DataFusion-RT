@@ -1,0 +1,510 @@
+в режим "отчет" сделай доп пункт 
+сейчас там есть измерение массы между а и б маркерами это измени назови изменения массы между начальной точкой и концом (назови грамотно. ) 
+я так понима. что другие рассчеты зависят от этой цифры ? если да то сделай внизу прожолэение уже изменение массы между точками а и б.  и все для них и переделай в инстурментах что бы маркеры что там есть котоыре ставятся на график сначала вызывали контекстное меню куда можно задать промежуток по которому будут считать. 
+т.е если я сменю маркера в инстурементах все равно будут рассчеты и из начального значения и конечного и повятся маркерные если я маркеры не нажимал. то там будет вместо цифры что незаданно типа такой надписи.
+в отчете если будут отдельные пункты отдели красиво что бы видно было какие рассчеты из каких данных. в даные вессов  в максимальная масса пусть будет еще таймиг когда максимум был  что бы знали откуда цифра. в таблицу добавь еще одну кнопку типа скрыть не полные поля. это те где среди всех колонок есть хотя бы один пропуск ибо что то не записалось помехи или типа того . хотя лучше это пусть будет не скрыть а удалить их и на графике это тоже отразится сразу . добавь интерактивности если я пкм в таблице по какой то строке там будет фраза удалить или сгладить.  и добавь верху еще поиск по значеням туда можно выбрать столбик по которому поиск и задать цифру или время.
+кнопку шкала от старта перенеси в виды. и название очень не понятное от старта это что . сделай лучше Время а не шкала. слово просто поменяй.
+
+совместимость для старрых типов данных где время записывалось текущие а не от старта исследования .
+Traceback (most recent call last):
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\cbook.py", line 361, in process
+    func(*args, **kwargs)
+    ~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backend_bases.py", line 2956, in mouse_move
+    self.set_message(self._mouse_event_to_message(event))
+                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backend_bases.py", line 2936, in _mouse_event_to_message
+    s = event.inaxes.format_coord(event.xdata, event.ydata)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 4113, in format_coord
+    "({}, {})".format(ax.format_xdata(data_x), ax.format_ydata(data_y)))
+                      ~~~~~~~~~~~~~~~^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 4086, in format_xdata
+    return (self.fmt_xdata if self.fmt_xdata is not None
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            else self.xaxis.get_major_formatter().format_data_short)(x)
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 232, in format_data_short
+    return self.format_data(value)
+           ~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 224, in format_data
+    return self.__call__(value)
+           ~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 324, in __call__
+    return self.func(x, pos)
+           ~~~~~~~~~^^^^^^^^
+  File "C:\проекты\labforge\app\services\plotter.py", line 681, in formatter
+    delta = max(0, int(round((current - base).total_seconds())))
+                              ~~~~~~~~^~~~~~
+TypeError: can't subtract offset-naive and offset-aware datetimes
+Traceback (most recent call last):
+  File "C:\Users\home\AppData\Local\Python\pythoncore-3.14-64\Lib\tkinter\__init__.py", line 2082, in __call__
+    return self.func(*args)
+           ~~~~~~~~~^^^^^^^
+  File "C:\Users\home\AppData\Local\Python\pythoncore-3.14-64\Lib\tkinter\__init__.py", line 876, in callit
+    func(*args, **kw)
+    ~~~~^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backends\_backend_tk.py", line 302, in idle_draw
+    self.draw()
+    ~~~~~~~~~^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backends\backend_tkagg.py", line 10, in draw
+    super().draw()
+    ~~~~~~~~~~~~^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backends\backend_agg.py", line 382, in draw
+    self.figure.draw(self.renderer)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\artist.py", line 94, in draw_wrapper
+    result = draw(artist, renderer, *args, **kwargs)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\artist.py", line 71, in draw_wrapper
+    return draw(artist, renderer)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\figure.py", line 3257, in draw
+    mimage._draw_list_compositing_images(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        renderer, self, artists, self.suppressComposite)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\image.py", line 134, in _draw_list_compositing_images
+    a.draw(renderer)
+    ~~~~~~^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\artist.py", line 71, in draw_wrapper
+    return draw(artist, renderer)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 3226, in draw
+    mimage._draw_list_compositing_images(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        renderer, self, artists, self.get_figure(root=True).suppressComposite)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\image.py", line 134, in _draw_list_compositing_images
+    a.draw(renderer)
+    ~~~~~~^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\artist.py", line 71, in draw_wrapper
+    return draw(artist, renderer)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axis.py", line 1404, in draw
+    ticks_to_draw = self._update_ticks()
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axis.py", line 1282, in _update_ticks
+    major_labels = self.major.formatter.format_ticks(major_locs)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 217, in format_ticks
+    return [self(value, i) for i, value in enumerate(values)]
+            ~~~~^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 324, in __call__
+    return self.func(x, pos)
+           ~~~~~~~~~^^^^^^^^
+  File "C:\проекты\labforge\app\services\plotter.py", line 681, in formatter
+    delta = max(0, int(round((current - base).total_seconds())))
+                              ~~~~~~~~^~~~~~
+TypeError: can't subtract offset-naive and offset-aware datetimes
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\cbook.py", line 361, in process
+    func(*args, **kwargs)
+    ~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backend_bases.py", line 2956, in mouse_move
+    self.set_message(self._mouse_event_to_message(event))
+                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backend_bases.py", line 2936, in _mouse_event_to_message
+    s = event.inaxes.format_coord(event.xdata, event.ydata)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 4113, in format_coord
+    "({}, {})".format(ax.format_xdata(data_x), ax.format_ydata(data_y)))
+                      ~~~~~~~~~~~~~~~^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 4086, in format_xdata
+    return (self.fmt_xdata if self.fmt_xdata is not None
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            else self.xaxis.get_major_formatter().format_data_short)(x)
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 232, in format_data_short
+    return self.format_data(value)
+           ~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 224, in format_data
+    return self.__call__(value)
+           ~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 324, in __call__
+    return self.func(x, pos)
+           ~~~~~~~~~^^^^^^^^
+  File "C:\проекты\labforge\app\services\plotter.py", line 681, in formatter
+    delta = max(0, int(round((current - base).total_seconds())))
+                              ~~~~~~~~^~~~~~
+TypeError: can't subtract offset-naive and offset-aware datetimes
+Traceback (most recent call last):
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\cbook.py", line 361, in process
+    func(*args, **kwargs)
+    ~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backend_bases.py", line 2956, in mouse_move
+    self.set_message(self._mouse_event_to_message(event))
+                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backend_bases.py", line 2936, in _mouse_event_to_message
+    s = event.inaxes.format_coord(event.xdata, event.ydata)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 4113, in format_coord
+    "({}, {})".format(ax.format_xdata(data_x), ax.format_ydata(data_y)))
+                      ~~~~~~~~~~~~~~~^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 4086, in format_xdata
+    return (self.fmt_xdata if self.fmt_xdata is not None
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            else self.xaxis.get_major_formatter().format_data_short)(x)
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 232, in format_data_short
+    return self.format_data(value)
+           ~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 224, in format_data
+    return self.__call__(value)
+           ~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 324, in __call__
+    return self.func(x, pos)
+           ~~~~~~~~~^^^^^^^^
+  File "C:\проекты\labforge\app\services\plotter.py", line 681, in formatter
+    delta = max(0, int(round((current - base).total_seconds())))
+                              ~~~~~~~~^~~~~~
+TypeError: can't subtract offset-naive and offset-aware datetimes
+Traceback (most recent call last):
+  File "C:\Users\home\AppData\Local\Python\pythoncore-3.14-64\Lib\tkinter\__init__.py", line 2082, in __call__
+    return self.func(*args)
+           ~~~~~~~~~^^^^^^^
+  File "C:\Users\home\AppData\Local\Python\pythoncore-3.14-64\Lib\tkinter\__init__.py", line 876, in callit
+    func(*args, **kw)
+    ~~~~^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backends\_backend_tk.py", line 302, in idle_draw
+    self.draw()
+    ~~~~~~~~~^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backends\backend_tkagg.py", line 10, in draw
+    super().draw()
+    ~~~~~~~~~~~~^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backends\backend_agg.py", line 382, in draw
+    self.figure.draw(self.renderer)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\artist.py", line 94, in draw_wrapper
+    result = draw(artist, renderer, *args, **kwargs)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\artist.py", line 71, in draw_wrapper
+    return draw(artist, renderer)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\figure.py", line 3257, in draw
+    mimage._draw_list_compositing_images(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        renderer, self, artists, self.suppressComposite)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\image.py", line 134, in _draw_list_compositing_images
+    a.draw(renderer)
+    ~~~~~~^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\artist.py", line 71, in draw_wrapper
+    return draw(artist, renderer)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 3226, in draw
+    mimage._draw_list_compositing_images(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        renderer, self, artists, self.get_figure(root=True).suppressComposite)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\image.py", line 134, in _draw_list_compositing_images
+    a.draw(renderer)
+    ~~~~~~^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\artist.py", line 71, in draw_wrapper
+    return draw(artist, renderer)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axis.py", line 1404, in draw
+    ticks_to_draw = self._update_ticks()
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axis.py", line 1282, in _update_ticks
+    major_labels = self.major.formatter.format_ticks(major_locs)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 217, in format_ticks
+    return [self(value, i) for i, value in enumerate(values)]
+            ~~~~^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 324, in __call__
+    return self.func(x, pos)
+           ~~~~~~~~~^^^^^^^^
+  File "C:\проекты\labforge\app\services\plotter.py", line 681, in formatter
+    delta = max(0, int(round((current - base).total_seconds())))
+                              ~~~~~~~~^~~~~~
+TypeError: can't subtract offset-naive and offset-aware datetimes
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\cbook.py", line 361, in process
+    func(*args, **kwargs)
+    ~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backend_bases.py", line 2956, in mouse_move
+    self.set_message(self._mouse_event_to_message(event))
+                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backend_bases.py", line 2936, in _mouse_event_to_message
+    s = event.inaxes.format_coord(event.xdata, event.ydata)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 4113, in format_coord
+    "({}, {})".format(ax.format_xdata(data_x), ax.format_ydata(data_y)))
+                      ~~~~~~~~~~~~~~~^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 4086, in format_xdata
+    return (self.fmt_xdata if self.fmt_xdata is not None
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            else self.xaxis.get_major_formatter().format_data_short)(x)
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 232, in format_data_short
+    return self.format_data(value)
+           ~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 224, in format_data
+    return self.__call__(value)
+           ~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 324, in __call__
+    return self.func(x, pos)
+           ~~~~~~~~~^^^^^^^^
+  File "C:\проекты\labforge\app\services\plotter.py", line 681, in formatter
+    delta = max(0, int(round((current - base).total_seconds())))
+                              ~~~~~~~~^~~~~~
+TypeError: can't subtract offset-naive and offset-aware datetimes
+Traceback (most recent call last):
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\cbook.py", line 361, in process
+    func(*args, **kwargs)
+    ~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backend_bases.py", line 2956, in mouse_move
+    self.set_message(self._mouse_event_to_message(event))
+                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backend_bases.py", line 2936, in _mouse_event_to_message
+    s = event.inaxes.format_coord(event.xdata, event.ydata)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 4113, in format_coord
+    "({}, {})".format(ax.format_xdata(data_x), ax.format_ydata(data_y)))
+                      ~~~~~~~~~~~~~~~^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 4086, in format_xdata
+    return (self.fmt_xdata if self.fmt_xdata is not None
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            else self.xaxis.get_major_formatter().format_data_short)(x)
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 232, in format_data_short
+    return self.format_data(value)
+           ~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 224, in format_data
+    return self.__call__(value)
+           ~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 324, in __call__
+    return self.func(x, pos)
+           ~~~~~~~~~^^^^^^^^
+  File "C:\проекты\labforge\app\services\plotter.py", line 681, in formatter
+    delta = max(0, int(round((current - base).total_seconds())))
+                              ~~~~~~~~^~~~~~
+TypeError: can't subtract offset-naive and offset-aware datetimes
+Traceback (most recent call last):
+  File "C:\Users\home\AppData\Local\Python\pythoncore-3.14-64\Lib\tkinter\__init__.py", line 2082, in __call__
+    return self.func(*args)
+           ~~~~~~~~~^^^^^^^
+  File "C:\Users\home\AppData\Local\Python\pythoncore-3.14-64\Lib\tkinter\__init__.py", line 876, in callit
+    func(*args, **kw)
+    ~~~~^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backends\_backend_tk.py", line 302, in idle_draw
+    self.draw()
+    ~~~~~~~~~^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backends\backend_tkagg.py", line 10, in draw
+    super().draw()
+    ~~~~~~~~~~~~^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backends\backend_agg.py", line 382, in draw
+    self.figure.draw(self.renderer)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\artist.py", line 94, in draw_wrapper
+    result = draw(artist, renderer, *args, **kwargs)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\artist.py", line 71, in draw_wrapper
+    return draw(artist, renderer)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\figure.py", line 3257, in draw
+    mimage._draw_list_compositing_images(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        renderer, self, artists, self.suppressComposite)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\image.py", line 134, in _draw_list_compositing_images
+    a.draw(renderer)
+    ~~~~~~^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\artist.py", line 71, in draw_wrapper
+    return draw(artist, renderer)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 3226, in draw
+    mimage._draw_list_compositing_images(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        renderer, self, artists, self.get_figure(root=True).suppressComposite)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\image.py", line 134, in _draw_list_compositing_images
+    a.draw(renderer)
+    ~~~~~~^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\artist.py", line 71, in draw_wrapper
+    return draw(artist, renderer)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axis.py", line 1404, in draw
+    ticks_to_draw = self._update_ticks()
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axis.py", line 1282, in _update_ticks
+    major_labels = self.major.formatter.format_ticks(major_locs)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 217, in format_ticks
+    return [self(value, i) for i, value in enumerate(values)]
+            ~~~~^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 324, in __call__
+    return self.func(x, pos)
+           ~~~~~~~~~^^^^^^^^
+  File "C:\проекты\labforge\app\services\plotter.py", line 681, in formatter
+    delta = max(0, int(round((current - base).total_seconds())))
+                              ~~~~~~~~^~~~~~
+TypeError: can't subtract offset-naive and offset-aware datetimes
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\cbook.py", line 361, in process
+    func(*args, **kwargs)
+    ~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backend_bases.py", line 2956, in mouse_move
+    self.set_message(self._mouse_event_to_message(event))
+                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backend_bases.py", line 2936, in _mouse_event_to_message
+    s = event.inaxes.format_coord(event.xdata, event.ydata)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 4113, in format_coord
+    "({}, {})".format(ax.format_xdata(data_x), ax.format_ydata(data_y)))
+                      ~~~~~~~~~~~~~~~^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 4086, in format_xdata
+    return (self.fmt_xdata if self.fmt_xdata is not None
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            else self.xaxis.get_major_formatter().format_data_short)(x)
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 232, in format_data_short
+    return self.format_data(value)
+           ~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 224, in format_data
+    return self.__call__(value)
+           ~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 324, in __call__
+    return self.func(x, pos)
+           ~~~~~~~~~^^^^^^^^
+  File "C:\проекты\labforge\app\services\plotter.py", line 681, in formatter
+    delta = max(0, int(round((current - base).total_seconds())))
+                              ~~~~~~~~^~~~~~
+TypeError: can't subtract offset-naive and offset-aware datetimes
+Traceback (most recent call last):
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\cbook.py", line 361, in process
+    func(*args, **kwargs)
+    ~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backend_bases.py", line 2956, in mouse_move
+    self.set_message(self._mouse_event_to_message(event))
+                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backend_bases.py", line 2936, in _mouse_event_to_message
+    s = event.inaxes.format_coord(event.xdata, event.ydata)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 4113, in format_coord
+    "({}, {})".format(ax.format_xdata(data_x), ax.format_ydata(data_y)))
+                      ~~~~~~~~~~~~~~~^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 4086, in format_xdata
+    return (self.fmt_xdata if self.fmt_xdata is not None
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            else self.xaxis.get_major_formatter().format_data_short)(x)
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 232, in format_data_short
+    return self.format_data(value)
+           ~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 224, in format_data
+    return self.__call__(value)
+           ~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 324, in __call__
+    return self.func(x, pos)
+           ~~~~~~~~~^^^^^^^^
+  File "C:\проекты\labforge\app\services\plotter.py", line 681, in formatter
+    delta = max(0, int(round((current - base).total_seconds())))
+                              ~~~~~~~~^~~~~~
+TypeError: can't subtract offset-naive and offset-aware datetimes
+Traceback (most recent call last):
+  File "C:\Users\home\AppData\Local\Python\pythoncore-3.14-64\Lib\tkinter\__init__.py", line 2082, in __call__
+    return self.func(*args)
+           ~~~~~~~~~^^^^^^^
+  File "C:\Users\home\AppData\Local\Python\pythoncore-3.14-64\Lib\tkinter\__init__.py", line 876, in callit
+    func(*args, **kw)
+    ~~~~^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backends\_backend_tk.py", line 302, in idle_draw
+    self.draw()
+    ~~~~~~~~~^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backends\backend_tkagg.py", line 10, in draw
+    super().draw()
+    ~~~~~~~~~~~~^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backends\backend_agg.py", line 382, in draw
+    self.figure.draw(self.renderer)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\artist.py", line 94, in draw_wrapper
+    result = draw(artist, renderer, *args, **kwargs)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\artist.py", line 71, in draw_wrapper
+    return draw(artist, renderer)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\figure.py", line 3257, in draw
+    mimage._draw_list_compositing_images(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        renderer, self, artists, self.suppressComposite)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\image.py", line 134, in _draw_list_compositing_images
+    a.draw(renderer)
+    ~~~~~~^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\artist.py", line 71, in draw_wrapper
+    return draw(artist, renderer)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 3226, in draw
+    mimage._draw_list_compositing_images(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        renderer, self, artists, self.get_figure(root=True).suppressComposite)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\image.py", line 134, in _draw_list_compositing_images
+    a.draw(renderer)
+    ~~~~~~^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\artist.py", line 71, in draw_wrapper
+    return draw(artist, renderer)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axis.py", line 1404, in draw
+    ticks_to_draw = self._update_ticks()
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axis.py", line 1282, in _update_ticks
+    major_labels = self.major.formatter.format_ticks(major_locs)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 217, in format_ticks
+    return [self(value, i) for i, value in enumerate(values)]
+            ~~~~^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 324, in __call__
+    return self.func(x, pos)
+           ~~~~~~~~~^^^^^^^^
+  File "C:\проекты\labforge\app\services\plotter.py", line 681, in formatter
+    delta = max(0, int(round((current - base).total_seconds())))
+                              ~~~~~~~~^~~~~~
+TypeError: can't subtract offset-naive and offset-aware datetimes
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\cbook.py", line 361, in process
+    func(*args, **kwargs)
+    ~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backend_bases.py", line 2956, in mouse_move
+    self.set_message(self._mouse_event_to_message(event))
+                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backend_bases.py", line 2936, in _mouse_event_to_message
+    s = event.inaxes.format_coord(event.xdata, event.ydata)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 4113, in format_coord
+    "({}, {})".format(ax.format_xdata(data_x), ax.format_ydata(data_y)))
+                      ~~~~~~~~~~~~~~~^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 4086, in format_xdata
+    return (self.fmt_xdata if self.fmt_xdata is not None
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            else self.xaxis.get_major_formatter().format_data_short)(x)
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 232, in format_data_short
+    return self.format_data(value)
+           ~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 224, in format_data
+    return self.__call__(value)
+           ~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 324, in __call__
+    return self.func(x, pos)
+           ~~~~~~~~~^^^^^^^^
+  File "C:\проекты\labforge\app\services\plotter.py", line 681, in formatter
+    delta = max(0, int(round((current - base).total_seconds())))
+                              ~~~~~~~~^~~~~~
+TypeError: can't subtract offset-naive and offset-aware datetimes
+Traceback (most recent call last):
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\cbook.py", line 361, in process
+    func(*args, **kwargs)
+    ~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backend_bases.py", line 2956, in mouse_move
+    self.set_message(self._mouse_event_to_message(event))
+                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\backend_bases.py", line 2936, in _mouse_event_to_message
+    s = event.inaxes.format_coord(event.xdata, event.ydata)
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 4113, in format_coord
+    "({}, {})".format(ax.format_xdata(data_x), ax.format_ydata(data_y)))
+                      ~~~~~~~~~~~~~~~^^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\axes\_base.py", line 4086, in format_xdata
+    return (self.fmt_xdata if self.fmt_xdata is not None
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            else self.xaxis.get_major_formatter().format_data_short)(x)
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 232, in format_data_short
+    return self.format_data(value)
+           ~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 224, in format_data
+    return self.__call__(value)
+           ~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\home\Desktop\labforge\.venv\Lib\site-packages\matplotlib\ticker.py", line 324, in __call__
+    return self.func(x, pos)
+           ~~~~~~~~~^^^^^^^^
+  File "C:\проекты\labforge\app\services\plotter.py", line 681, in formatter
+    delta = max(0, int(round((current - base).total_seconds())))
+                              ~~~~~~~~^~~~~~
+TypeError: can't subtract offset-naive and offset-aware datetimes
+
+должно быть совместимо и так и так. просто все новые данные в НОВЫХ сессиях записываются по новому если я продолжу старый сейв то там будет в старом формате все работать. 
+
+и инструменты должны уметь и так и так работать. сделай унивеесальный переводчик времени для них. 

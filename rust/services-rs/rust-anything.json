@@ -1,0 +1,727 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "D:\\projects\\labforge-rust",
+  "unit": "app/services/",
+  "language": "python",
+  "kind": "pyo3",
+  "crate_name": "services-rs",
+  "exports": [
+    {
+      "name": "read_excel_frame",
+      "file": "app/services/excel_support.py",
+      "line": 8,
+      "params": [
+        {
+          "name": "path",
+          "ts_type": "Path",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "pd.DataFrame",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "write_excel_frame",
+      "file": "app/services/excel_support.py",
+      "line": 18,
+      "params": [
+        {
+          "name": "frame",
+          "ts_type": "pd.DataFrame",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "destination",
+          "ts_type": "Path",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "undefined",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "build_heating_profile",
+      "file": "app/services/heating_profile.py",
+      "line": 34,
+      "params": [
+        {
+          "name": "timestamps",
+          "ts_type": "datetime[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "temperatures",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "source_series",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "keyword_only": true
+        }
+      ],
+      "returns": "HeatingProfileResult",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "summarize_furnace_profile",
+      "file": "app/services/heating_profile.py",
+      "line": 99,
+      "params": [
+        {
+          "name": "result",
+          "ts_type": "HeatingProfileResult",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "Record<string, string>",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "auto_noise_reduction",
+      "file": "app/services/noise_filter.py",
+      "line": 18,
+      "params": [
+        {
+          "name": "values",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "NoiseReductionConfig",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "apply_noise_reduction",
+      "file": "app/services/noise_filter.py",
+      "line": 33,
+      "params": [
+        {
+          "name": "values",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "config",
+          "ts_type": "NoiseReductionConfig",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "number[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "coerce_timestamp",
+      "file": "app/services/plot_series_helpers.py",
+      "line": 8,
+      "params": [
+        {
+          "name": "raw_timestamp",
+          "ts_type": "string | datetime | undefined",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "datetime | undefined",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "format_timestamp",
+      "file": "app/services/plot_series_helpers.py",
+      "line": 20,
+      "params": [
+        {
+          "name": "timestamp",
+          "ts_type": "datetime | string | undefined",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "start_time",
+          "ts_type": "datetime | string | undefined",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "time_format",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false,
+          "default": "\"absolute\""
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "smooth_values",
+      "file": "app/services/plot_series_helpers.py",
+      "line": 46,
+      "params": [
+        {
+          "name": "values",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "window",
+          "ts_type": "int",
+          "optional": true,
+          "rest": false,
+          "default": "5"
+        }
+      ],
+      "returns": "number[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "first_finite",
+      "file": "app/services/plot_series_helpers.py",
+      "line": 56,
+      "params": [
+        {
+          "name": "values",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "number | undefined",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "last_finite",
+      "file": "app/services/plot_series_helpers.py",
+      "line": 63,
+      "params": [
+        {
+          "name": "values",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "number | undefined",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "first_finite_index",
+      "file": "app/services/plot_series_helpers.py",
+      "line": 70,
+      "params": [
+        {
+          "name": "values",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "int | undefined",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "last_finite_index",
+      "file": "app/services/plot_series_helpers.py",
+      "line": 77,
+      "params": [
+        {
+          "name": "values",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "int | undefined",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "normalize_mass_values",
+      "file": "app/services/plot_series_helpers.py",
+      "line": 84,
+      "params": [
+        {
+          "name": "values",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "number[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "series_values",
+      "file": "app/services/plot_series_helpers.py",
+      "line": 91,
+      "params": [
+        {
+          "name": "values",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "smooth",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false,
+          "keyword_only": true
+        }
+      ],
+      "returns": "number[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "mass_series_values",
+      "file": "app/services/plot_series_helpers.py",
+      "line": 95,
+      "params": [
+        {
+          "name": "values",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "normalized",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false,
+          "keyword_only": true
+        },
+        {
+          "name": "smooth",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false,
+          "keyword_only": true
+        }
+      ],
+      "returns": "number[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "delta_values",
+      "file": "app/services/plot_series_helpers.py",
+      "line": 102,
+      "params": [
+        {
+          "name": "values",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "smooth",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false,
+          "keyword_only": true
+        }
+      ],
+      "returns": "number[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "dtg_values",
+      "file": "app/services/plot_series_helpers.py",
+      "line": 115,
+      "params": [
+        {
+          "name": "timestamps",
+          "ts_type": "datetime[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "values",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "smooth",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false,
+          "keyword_only": true
+        }
+      ],
+      "returns": "number[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "cumulative_dtg_values",
+      "file": "app/services/plot_series_helpers.py",
+      "line": 135,
+      "params": [
+        {
+          "name": "timestamps",
+          "ts_type": "datetime[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "values",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "window_seconds",
+          "ts_type": "number",
+          "optional": true,
+          "rest": false,
+          "default": "60.0",
+          "keyword_only": true
+        },
+        {
+          "name": "smooth",
+          "ts_type": "boolean",
+          "optional": true,
+          "rest": false,
+          "default": "False",
+          "keyword_only": true
+        }
+      ],
+      "returns": "number[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "dtg_trend_values",
+      "file": "app/services/plot_series_helpers.py",
+      "line": 174,
+      "params": [
+        {
+          "name": "values",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "window",
+          "ts_type": "int",
+          "optional": true,
+          "rest": false,
+          "default": "9",
+          "keyword_only": true
+        }
+      ],
+      "returns": "number[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "detect_dtg_peaks",
+      "file": "app/services/plot_series_helpers.py",
+      "line": 178,
+      "params": [
+        {
+          "name": "timestamps",
+          "ts_type": "datetime[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "values",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "max_peaks",
+          "ts_type": "int",
+          "optional": true,
+          "rest": false,
+          "default": "6",
+          "keyword_only": true
+        },
+        {
+          "name": "min_spacing_seconds",
+          "ts_type": "number",
+          "optional": true,
+          "rest": false,
+          "default": "75.0",
+          "keyword_only": true
+        }
+      ],
+      "returns": "Record<string, unknown>",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "append_series_sample",
+      "file": "app/services/plot_series_helpers.py",
+      "line": 387,
+      "params": [
+        {
+          "name": "target_timestamps",
+          "ts_type": "datetime[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "target_values",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "raw_timestamp",
+          "ts_type": "string | undefined",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "raw_value",
+          "ts_type": "number | undefined",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "undefined",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "sanitize_series_style",
+      "file": "app/services/plot_style_helpers.py",
+      "line": 4,
+      "params": [
+        {
+          "name": "style",
+          "ts_type": "Record<string, unknown> | undefined",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "Record<string, unknown>",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "series_style",
+      "file": "app/services/plot_style_helpers.py",
+      "line": 22,
+      "params": [
+        {
+          "name": "plot_theme",
+          "ts_type": "unknown",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "series_key",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "overrides",
+          "ts_type": "Record<string, Record<string, unknown>>",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "Record<string, unknown>",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "series_display_name",
+      "file": "app/services/plot_style_helpers.py",
+      "line": 38,
+      "params": [
+        {
+          "name": "view_mode",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "normalization_enabled",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "series_key",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "dtg_view",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "legend_label",
+      "file": "app/services/plot_style_helpers.py",
+      "line": 55,
+      "params": [
+        {
+          "name": "base",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "values",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "unit",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "last_value",
+          "ts_type": "number | undefined",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "AcquisitionController",
+      "file": "app/services/acquisition.py",
+      "line": 23,
+      "reason": "class: `@property` method `running`, public attribute `config`, public attribute `logger`"
+    },
+    {
+      "name": "DataFilter",
+      "file": "app/services/data_filter.py",
+      "line": 10,
+      "reason": "class: public attribute `anti_glitch_enabled`, public attribute `anti_glitch_threshold`, public attribute `anti_spam_enabled`, public attribute `anti_spam_window_sec`, public attribute `step_filter_enabled`, public attribute `step_interval_sec`"
+    },
+    {
+      "name": "CSVDataLogger",
+      "file": "app/services/data_logger.py",
+      "line": 10,
+      "reason": "class: public attribute `csv_path`, public attribute `logger`"
+    },
+    {
+      "name": "MeasurementExportService",
+      "file": "app/services/export_service.py",
+      "line": 11,
+      "reason": "class: public attribute `logger`, public attribute `time_format`"
+    },
+    {
+      "name": "HeatingProfileResult",
+      "file": "app/services/heating_profile.py",
+      "line": 11,
+      "reason": "class: `@property` method `has_data`, `@property` method `ready_for_furnace_summary`, decorated with `@dataclass`, public class attribute `base_temperature`, public class attribute `breakpoints`, public class attribute `cooldown_index`, public class attribute `minimum_temperature`, public class attribute `peak_index`, public class attribute `peak_temperature`, public class attribute `source_series`, public class attribute `stable_index`, public class attribute `stable_temperature`, public class attribute `start_index`, public class attribute `temperatures`, public class attribute `timestamps`"
+    },
+    {
+      "name": "NoiseReductionConfig",
+      "file": "app/services/noise_filter.py",
+      "line": 10,
+      "reason": "class: decorated with `@dataclass`, public class attribute `enabled`, public class attribute `median_window`, public class attribute `spike_threshold`, public class attribute `step_threshold`, public class attribute `target_series`"
+    },
+    {
+      "name": "LivePlotter",
+      "file": "app/services/plotter.py",
+      "line": 55,
+      "reason": "class: `@property` method `cursor_anchor_count`, `@property` method `cursor_probe_enabled`, `@property` method `display_paused`, `@property` method `dtg_abs_enabled`, `@property` method `heating_profile_enabled`, `@property` method `markers_enabled`, `@property` method `normalization_enabled`, `@property` method `plot_range_mode`, `@property` method `points_enabled`, `@property` method `relative_time_axis_enabled`, `@property` method `render_mode`, `@property` method `smooth_enabled`, `@property` method `stage_analysis_enabled`, `@property` method `view_mode`, public attribute `ax_main`, public attribute `ax_secondary`, public attribute `axes`, public attribute `canvas_widget`, public attribute `canvas`, public attribute `container`, public attribute `figure`, public attribute `logger`, public attribute `mass_timestamps`, public attribute `masses`, public attribute `temperature_timestamps`, public attribute `temperatures`, public attribute `thermocouple_temperatures`, public attribute `thermocouple_timestamps`, public attribute `timestamps`, public class attribute `RANGE_FULL`, public class attribute `RANGE_SEGMENT`, public class attribute `RENDER_LINE`, public class attribute `RENDER_POINTS`, public class attribute `RENDER_SMOOTH`, public class attribute `VIEW_COMBINED`, public class attribute `VIEW_DELTA`, public class attribute `VIEW_DTDT`, public class attribute `VIEW_DTG_VS_TEMP`, public class attribute `VIEW_DTG`, public class attribute `VIEW_MASS`, public class attribute `VIEW_SPLIT`, public class attribute `VIEW_TEMP`"
+    }
+  ]
+}

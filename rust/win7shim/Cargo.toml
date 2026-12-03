@@ -1,0 +1,16 @@
+[package]
+name = "win7shim"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "win7shim"
+crate-type = ["cdylib"]
+
+[dependencies]
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true

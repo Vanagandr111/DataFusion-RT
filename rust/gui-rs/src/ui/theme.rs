@@ -1,12 +1,12 @@
 //! Палитра и примитивы рисования: один источник цветов и шрифтов.
 use eframe::egui;
-use eframe::egui::{Color32, FontId, Pos2, Rect, Ui};
+use eframe::egui::{vec2, Align2, Color32, FontId, Pos2, Rect, Ui};
 
 /// Коэффициент перевода логических единиц Tkinter в пиксели окна.
 pub const SC: f32 = 1.3;
 /// Масштаб шрифтов относительно базового кегля Tkinter.
 pub fn fk() -> f32 {
-    1.5
+    1.65
 }
 
 pub const fn c(r: u8, g: u8, b: u8) -> Color32 {
@@ -45,6 +45,175 @@ pub fn dark_on() -> Color32 {
 }
 pub fn warning() -> Color32 {
     c(0xE0, 0xB0, 0x3A)
+}
+
+// ---------- токены из app/theme.py + blueprint_settings.json ----------
+/// header_bg / input_bg окна настроек (#0F1821).
+pub fn header_bg() -> Color32 {
+    c(0x0F, 0x18, 0x21)
+}
+/// Заливка SettingsSoft.TButton (#1C2733).
+pub fn soft_fill() -> Color32 {
+    if is_light() { c(0xEE, 0xF2, 0xF7) } else { c(0x1C, 0x27, 0x33) }
+}
+/// Рамка секции Section.TLabelframe (#243140).
+pub fn section_border() -> Color32 {
+    c(0x24, 0x31, 0x40)
+}
+/// Disabled-акцент кнопки «Сохранить» (#234A49).
+pub fn accent_dim() -> Color32 {
+    c(0x23, 0x4A, 0x49)
+}
+/// Рамка disabled-акцента (#2E5F5C).
+pub fn accent_dim_border() -> Color32 {
+    c(0x2E, 0x5F, 0x5C)
+}
+/// Текст disabled-кнопки (#536273).
+pub fn disabled_text() -> Color32 {
+    c(0x53, 0x62, 0x73)
+}
+/// Янтарный текст баннера (#FBBF24).
+pub fn amber() -> Color32 {
+    c(0xFB, 0xBF, 0x24)
+}
+/// Успех (#34D399).
+pub fn success() -> Color32 {
+    c(0x34, 0xD3, 0x99)
+}
+/// Тёмная плашка баннера / поле ввода (#101820 / #0F1821).
+pub fn banner_bg() -> Color32 {
+    c(0x10, 0x18, 0x20)
+}
+
+/// Section.TLabelframe: фон #161F29, чёткая рамка, заголовок на линии рамки.
+/// Возвращает внутреннюю область под содержимое.
+pub fn section_box(ui: &mut Ui, rect: Rect, title: &str) -> Rect {
+    let p = ui.painter();
+    p.rect_filled(rect, 2.0, card());
+    p.rect_stroke(
+        rect,
+        2.0,
+        egui::Stroke::new(1.0, section_border()),
+        egui::StrokeKind::Inside,
+    );
+    let tp = egui::pos2(rect.left() + 12.0 * SC, rect.top());
+    p.rect_filled(
+        Rect::from_min_size(tp - vec2(2.0, 8.0 * SC), vec2(110.0 * SC, 16.0 * SC)),
+        0.0,
+        card(),
+    );
+    label(ui, tp, title, 11.5, text(), Align2::LEFT_TOP);
+    Rect::from_min_max(
+        rect.min + vec2(12.0 * SC, 44.0 * SC),
+        rect.max - vec2(12.0 * SC, 12.0 * SC),
+    )
+}
+
+/// Card.TFrame: заливка карточки без рамки.
+pub fn card_box(ui: &mut Ui, rect: Rect) {
+    ui.painter().rect_filled(rect, 0.0, card());
+}
+
+/// Кнопка SettingsSoft: #1C2733 + рамка #243140, паддинг (20, 14).
+pub fn soft_btn(
+    ui: &mut Ui,
+    rect: Rect,
+    id: &str,
+    caption: &str,
+    size: f32,
+) -> bool {
+    let resp = ui.interact(rect, ui.scope_id().with(id), egui::Sense::click());
+    let p = ui.painter();
+    p.rect_filled(rect, 4.0, if resp.hovered() { card_alt() } else { soft_fill() });
+    p.rect_stroke(
+        rect,
+        4.0,
+        egui::Stroke::new(1.0, section_border()),
+        egui::StrokeKind::Inside,
+    );
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        caption,
+        FontId::proportional(size * fk()),
+        text(),
+    );
+    resp.clicked()
+}
+
+/// Кнопка SettingsAccent: #3ECFBC, текст #081016.
+pub fn accent_btn(
+    ui: &mut Ui,
+    rect: Rect,
+    id: &str,
+    caption: &str,
+    size: f32,
+) -> bool {
+    let resp = ui.interact(rect, ui.scope_id().with(id), egui::Sense::click());
+    let p = ui.painter();
+    p.rect_filled(rect, 4.0, accent());
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        caption,
+        FontId::proportional(size * fk()),
+        dark_on(),
+    );
+    resp.clicked()
+}
+
+/// Disabled-акцент (кнопка «Сохранить» при автосохранении): #234A49 + #536273.
+pub fn accent_disabled_btn(ui: &mut Ui, rect: Rect, caption: &str, size: f32) {
+    let p = ui.painter();
+    p.rect_filled(rect, 4.0, accent_dim());
+    p.rect_stroke(
+        rect,
+        4.0,
+        egui::Stroke::new(1.0, accent_dim_border()),
+        egui::StrokeKind::Inside,
+    );
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        caption,
+        FontId::proportional(size * fk()),
+        disabled_text(),
+    );
+}
+
+/// Раскладка строки настроек: 3 колонки (лейбл / контрол / пояснение).
+/// Ширины — по blueprint_settings.json для секции шириной `w`.
+pub struct RowCols {
+    pub label: Rect,
+    pub control: Rect,
+    pub hint: Rect,
+}
+
+/// `w` — ширина секции (без внутренних отступов), `y` — верх строки, `h` — высота строки.
+pub fn settings_row(area: Rect, y: f32, h: f32, ctrl_x: f32, hint_x: f32) -> RowCols {
+    let px = |v: f32| v * SC;
+    // Колонки по чертежу: лейбл x=13.1, контрол ctrl_x, пояснение hint_x
+    // (относительно секции; area уже смещена на +2 design внутри секции).
+    let label_x = px(11.1);
+    let label_w = px(ctrl_x - 26.1);
+    let ctrl_off = px(ctrl_x - 2.0);
+    let hint_off = px(hint_x - 2.0);
+    let top = area.min.y + y;
+    let control_w = (hint_off - ctrl_off - px(13.0)).max(px(120.0));
+    let hint_w = (area.width() - hint_off - px(13.0)).max(px(120.0));
+    RowCols {
+        label: Rect::from_min_size(egui::pos2(area.min.x + label_x, top), vec2(label_w, h)),
+        // поле ввода на6.15 design выше лейбла (чертёж:126.9 против133.1)
+        control: Rect::from_min_size(
+            egui::pos2(area.min.x + ctrl_off, top - px(6.15)),
+            vec2(control_w, h),
+        ),
+        // пояснение на15.4 design выше лейбла (чертёж:41.5 против56.9)
+        hint: Rect::from_min_size(
+            egui::pos2(area.min.x + hint_off, top - px(15.4)),
+            vec2(hint_w, h),
+        ),
+    }
 }
 
 pub fn label(ui: &mut Ui, pos: Pos2, s: &str, size: f32, col: Color32, align: egui::Align2) {
@@ -123,7 +292,8 @@ pub fn button(
 /// Поле ввода в стиле ttk.Entry: фон, рамка, текст слева.
 pub fn entry(ui: &mut Ui, rect: Rect, buf: &mut String, size: f32) -> egui::Response {
     let p = ui.painter();
-    p.rect_filled(rect, 3.0, c(0x24, 0x31, 0x40));
+    // интерьер поля ввода в оригинале #0F1821 (замер скриншота), рамка #243140
+    p.rect_filled(rect, 3.0, c(0x0F, 0x18, 0x21));
     p.rect_stroke(
         rect,
         3.0,
@@ -167,4 +337,103 @@ pub fn checkbox(ui: &mut Ui, rect: Rect, on: bool, caption: &str, size: f32) -> 
     );
     ui.interact(rect.expand(4.0), ui.scope_id().with("cb"), egui::Sense::click())
         .clicked()
+}
+
+
+// ================= interactive widgets (новый стандарт) =================
+
+/// Фон при наведении (#243140) — заметно светлее inactive.
+pub fn hover_fill() -> Color32 {
+    c(0x24, 0x31, 0x40)
+}
+
+/// Фон нажатия.
+pub fn press_fill() -> Color32 {
+    c(0x2E, 0x5F, 0x5C)
+}
+
+/// Единый стиль живых виджетов: inactive / hover / active / disabled.
+pub fn install_widget_style(ctx: &egui::Context) {
+    ctx.all_styles_mut(|style| {
+    let w = &mut style.visuals.widgets;
+    w.noninteractive.bg_fill = card();
+    w.noninteractive.weak_bg_fill = card();
+    w.noninteractive.bg_stroke = egui::Stroke::new(1.0, section_border());
+    w.noninteractive.fg_stroke = egui::Stroke::new(1.0, text());
+
+    w.inactive.bg_fill = soft_fill();
+    w.inactive.weak_bg_fill = soft_fill();
+    w.inactive.bg_stroke = egui::Stroke::new(1.0, section_border());
+    w.inactive.fg_stroke = egui::Stroke::new(1.0, text());
+
+    w.hovered.bg_fill = hover_fill();
+    w.hovered.weak_bg_fill = hover_fill();
+    w.hovered.bg_stroke = egui::Stroke::new(1.5, accent());
+    w.hovered.fg_stroke = egui::Stroke::new(1.5, text());
+
+    w.active.bg_fill = press_fill();
+    w.active.weak_bg_fill = press_fill();
+    w.active.bg_stroke = egui::Stroke::new(1.5, accent());
+    w.active.fg_stroke = egui::Stroke::new(1.5, text());
+
+    style.visuals.selection.bg_fill = accent();
+    style.visuals.selection.stroke = egui::Stroke::new(1.0, dark_on());
+    style.visuals.extreme_bg_color = header_bg();
+    style.visuals.faint_bg_color = card_alt();
+    style.visuals.panel_fill = app_bg();
+    style.visuals.window_fill = card();
+    style.visuals.window_corner_radius = egui::CornerRadius::same(8);
+    style.spacing.button_padding = egui::vec2(14.0, 8.0);
+    style.spacing.item_spacing = egui::vec2(10.0, 8.0);
+    style.spacing.interact_size.y = 26.0;
+    });
+}
+
+/// Курсор-рука на интерактивных элементах.
+pub fn pointing(resp: egui::Response) -> egui::Response {
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Карточка: фон #161F29, без рамки.
+pub fn frame_card() -> egui::Frame {
+    egui::Frame::NONE
+        .fill(card())
+        .inner_margin(egui::Margin::same(14))
+}
+
+/// Секция Section.TLabelframe: фон + рамка.
+pub fn frame_section() -> egui::Frame {
+    egui::Frame::NONE
+        .fill(card())
+        .stroke(egui::Stroke::new(1.0, section_border()))
+        .corner_radius(egui::CornerRadius::same(4))
+        .inner_margin(egui::Margin::same(12))
+}
+
+/// Плашка баннера: тёмный фон, без яркой рамки.
+pub fn frame_banner() -> egui::Frame {
+    egui::Frame::NONE
+        .fill(banner_bg())
+        .corner_radius(egui::CornerRadius::same(3))
+        .inner_margin(egui::Margin::symmetric(12, 8))
+}
+
+/// Кнопка SettingsSoft как живой виджет.
+pub fn soft_button(text_label: impl Into<String>) -> egui::Button<'static> {
+    egui::Button::new(egui::RichText::new(text_label.into()).size(15.0))
+        .fill(soft_fill())
+        .stroke(egui::Stroke::new(1.0, section_border()))
+        .corner_radius(egui::CornerRadius::same(4))
+}
+
+/// Кнопка SettingsAccent как живой виджет.
+pub fn accent_button(text_label: impl Into<String>) -> egui::Button<'static> {
+    egui::Button::new(
+        egui::RichText::new(text_label.into())
+            .size(15.0)
+            .color(dark_on()),
+    )
+    .fill(accent())
+    .stroke(egui::Stroke::NONE)
+    .corner_radius(egui::CornerRadius::same(4))
 }

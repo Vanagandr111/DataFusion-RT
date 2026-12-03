@@ -15,6 +15,30 @@ from app.devices.readers.passive_furnace_reader import PassiveFurnaceReader
 from app.utils.parsers import parse_mass_line
 
 
+def _describe_scale_open_failure(port_name: str, error: Exception | None) -> str:
+    """Понятное сообщение о причине неудачного открытия порта весов."""
+    if error is None:
+        return f"Не удалось открыть {port_name}."
+    if isinstance(error, PermissionError) or any(
+        token in str(error).lower()
+        for token in ("access is denied", "access denied", "отказано", "занят")
+    ):
+        return (
+            f"Порт {port_name} занят другим процессом. "
+            "Закройте утилиту весов или второй экземпляр программы и повторите проверку."
+        )
+    if isinstance(error, FileNotFoundError) or any(
+        token in str(error).lower()
+        for token in ("file", "файл", "не удаётся найти", "не удается найти")
+    ):
+        return (
+            f"Порт {port_name} сейчас отсутствует в системе: "
+            "проверьте кабель и питание весов, затем повторите проверку. "
+            "Если весы переподключились под другим номером — обновите список портов в настройках."
+        )
+    return f"Не удалось открыть {port_name}: {error}"
+
+
 def probe_scale(
     config: ScaleConfig,
     *,
@@ -34,16 +58,31 @@ def probe_scale(
         return ProbeResult(False, "COM-порт для весов не выбран.", port_name, "scale")
 
     serial_conn: object | None = None
+    open_error: Exception | None = None
+    for attempt in range(2):
+        try:
+            serial_conn = serial.Serial(
+                port=port_name,
+                baudrate=config.baudrate,
+                bytesize=serial.EIGHTBITS,
+                parity=serial.PARITY_NONE,
+                stopbits=serial.STOPBITS_ONE,
+                timeout=max(0.35, config.timeout),
+                write_timeout=max(0.35, config.timeout),
+            )
+            open_error = None
+            break
+        except Exception as exc:
+            open_error = exc
+            if attempt == 0:
+                # USB мог ещё подниматься после переподключения — повтор один раз.
+                time.sleep(0.5)
+    if serial_conn is None:
+        message = _describe_scale_open_failure(port_name, open_error)
+        logger.warning("Проверка весов: %s", message)
+        return ProbeResult(False, message, port_name, "scale", details=str(open_error))
+
     try:
-        serial_conn = serial.Serial(
-            port=port_name,
-            baudrate=config.baudrate,
-            bytesize=serial.EIGHTBITS,
-            parity=serial.PARITY_NONE,
-            stopbits=serial.STOPBITS_ONE,
-            timeout=max(0.35, config.timeout),
-            write_timeout=max(0.35, config.timeout),
-        )
 
         candidates: list[str] = []
         for _ in range(3):

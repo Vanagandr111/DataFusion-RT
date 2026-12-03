@@ -6,9 +6,14 @@ use eframe::egui;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 mod ui;
+#[cfg(windows)]
+mod splash;
 
 // коэффициент шрифтов = масштаб монитора (ppp до принудительного 1.0)
 static FONT_K: AtomicU32 = AtomicU32::new(0x3FC00000);
+static FONT_USER: AtomicU32 = AtomicU32::new(0x3F800000);
+static SCALE_LOCK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PHYS_W: AtomicU32 = AtomicU32::new(0);
 fn spaced1(s: &str) -> String {
     let mut out = String::new();
     let mut prev: Option<char> = None;
@@ -37,7 +42,11 @@ fn spaced(s: &str) -> String {
 }
 
 fn fk() -> f32 {
-    f32::from_bits(FONT_K.load(Ordering::Relaxed))
+    f32::from_bits(FONT_K.load(Ordering::Relaxed)) * f32::from_bits(FONT_USER.load(Ordering::Relaxed))
+}
+
+fn font_user() -> f32 {
+    f32::from_bits(FONT_USER.load(Ordering::Relaxed))
 }
 
 // ================= палитра (theme.py + замеры оригинала) =================
@@ -299,6 +308,7 @@ static TOOLS_TABS: &[(&str, &[(&str, &str)])] = &[
 ];
 
 // ================= захват окна в PNG (для пункта «Изображение») =================
+#[cfg(windows)]
 #[repr(C)]
 struct BitmapInfoHeader {
     size: u32,
@@ -314,6 +324,7 @@ struct BitmapInfoHeader {
     clrimportant: u32,
 }
 
+#[cfg(windows)]
 #[link(name = "user32")]
 unsafe extern "system" {
     fn FindWindowW(class: *const u16, title: *const u16) -> *mut std::ffi::c_void;
@@ -322,6 +333,7 @@ unsafe extern "system" {
     fn ReleaseDC(hwnd: *mut std::ffi::c_void, hdc: *mut std::ffi::c_void) -> i32;
     fn GetWindowRect(hwnd: *mut std::ffi::c_void, rect: *mut RectWin) -> i32;
 }
+#[cfg(windows)]
 #[link(name = "gdi32")]
 unsafe extern "system" {
     fn CreateCompatibleDC(hdc: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
@@ -341,6 +353,7 @@ unsafe extern "system" {
     fn DeleteDC(hdc: *mut std::ffi::c_void) -> i32;
 }
 
+#[cfg(windows)]
 #[repr(C)]
 struct RectWin {
     l: i32,
@@ -349,6 +362,7 @@ struct RectWin {
     b: i32,
 }
 
+#[cfg(windows)]
 fn save_window_png(path: &str) -> bool {
     unsafe {
         let title: Vec<u16> = "DataFusion RT\0".encode_utf16().collect();
@@ -410,12 +424,119 @@ fn save_window_png(path: &str) -> bool {
     }
 }
 
+/// Вне Windows захват окна через GDI недоступен.
+#[cfg(not(windows))]
+fn save_window_png(_path: &str) -> bool {
+    false
+}
+
+
+// ===== программный OpenGL (Mesa llvmpipe), вшит в exe =====
+// Нужен там, где драйвер не даёт OpenGL 2.0+: Windows 7 без драйвера видеокарты.
+const MESA_GL: &[u8] = include_bytes!("../mesa/opengl32.dll.zst");
+const MESA_GALLIUM: &[u8] = include_bytes!("../mesa/libgallium_wgl.dll.zst");
+
+fn mesa_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join("dfrt_gl")
+}
+
+/// Распаковывает Mesa в кэш %TEMP%\dfrt_gl. Возвращает false при ошибке.
+fn unpack_mesa(dir: &std::path::Path) -> bool {
+    let gl = dir.join("opengl32.dll");
+    let gallium = dir.join("libgallium_wgl.dll");
+    if gl.exists() && gallium.exists() {
+        return true;
+    }
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    for (packed, path) in [(MESA_GL, &gl), (MESA_GALLIUM, &gallium)] {
+        let out = match zstd::stream::decode_all(std::io::Cursor::new(packed)) {
+            Ok(v) => v,
+            Err(e) => {
+                log_click(&format!("mesa unpack {:?}: {e}", path.file_name()));
+                return false;
+            }
+        };
+        if let Err(e) = std::fs::write(path, &out) {
+            log_click(&format!("mesa write {:?}: {e}", path.file_name()));
+            return false;
+        }
+    }
+    true
+}
+
+/// Копирует себя в кэш рядом с Mesa и запускает копию: Windows грузит
+/// opengl32.dll из папки exe раньше системного.
+fn relaunch_software_gl() -> bool {
+    let dir = mesa_dir();
+    if !unpack_mesa(&dir) {
+        log_click("mesa unpack failed");
+        return false;
+    }
+    let me = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
+    let dst = dir.join("DataFusion-RT.exe");
+    if std::fs::copy(&me, &dst).is_err() {
+        return false;
+    }
+    std::process::Command::new(&dst)
+        .current_dir(&dir)
+        .env("DFRT_GL_RETRY", "1")
+        .spawn()
+        .is_ok()
+}
+
+
+/// Windows 7 (NT 6.1): системный OpenGL 1.1, поэтому сразу готовим Mesa,
+/// не создавая окно — иначе при первом запуске мигает белое окно.
+#[cfg(windows)]
+fn is_win7() -> bool {
+    #[repr(C)]
+    struct OsVerInfoExW {
+        size: u32,
+        major: u32,
+        minor: u32,
+        build: u32,
+        platform: u32,
+        csd: [u16; 128],
+        sp_major: u16,
+        sp_minor: u16,
+        suite: u16,
+        product: u8,
+        reserved: u8,
+    }
+    unsafe extern "system" {
+        fn GetVersionExW(info: *mut OsVerInfoExW) -> i32;
+    }
+    let mut v: OsVerInfoExW = unsafe { std::mem::zeroed() };
+    v.size = std::mem::size_of::<OsVerInfoExW>() as u32;
+    let ok = unsafe { GetVersionExW(&mut v) };
+    ok != 0 && v.major == 6 && v.minor == 1
+}
+
+/// Замер времени кадра: пишет в лог только медленные кадры (> 16 мс).
+struct FrameTimer(std::time::Instant);
+impl Drop for FrameTimer {
+    fn drop(&mut self) {
+        let ms = self.0.elapsed().as_secs_f32() * 1000.0;
+        // FUSION_FRAME_LOG=1 — писать каждый кадр (замер), иначе только медленные
+        let all = std::env::var("FUSION_FRAME_LOG").is_ok();
+        if all || ms > 16.0 {
+            log_click(&format!("frame {ms:.1} ms"));
+        }
+    }
+}
+
 fn log_click(msg: &str) {
     use std::io::Write;
+    let path = std::env::temp_dir().join("dfrt.log");
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(r"C:\shared\shots\guiclick.log")
+        .open(path)
     {
         let _ = writeln!(f, "{}", msg);
     }
@@ -498,6 +619,7 @@ const TICK_L: egui::Color32 = c(0x47, 0x54, 0x67);
 const SEP_L: egui::Color32 = c(0xD0, 0xD5, 0xDD);
 
 // ================= данные сессии =================
+#[derive(Clone)]
 struct Session {
     name: String,
     records: usize,
@@ -525,55 +647,328 @@ fn load_session() -> Option<Session> {
 }
 
 fn load_session_from(path: &str) -> Option<Session> {
-    let raw = std::fs::read_to_string(path).ok()?;
-    #[derive(serde::Deserialize)]
-    struct Rec {
-        timestamp: String,
-        #[serde(default)]
-        mass: Option<f64>,
-        #[serde(default)]
-        furnace_pv: Option<f64>,
-        #[serde(default)]
-        furnace_sv: Option<f64>,
-    }
-    #[derive(serde::Deserialize)]
-    struct Doc {
-        records: Vec<Rec>,
-    }
-    let doc: Doc = serde_json::from_str(&raw).ok()?;
-    let mut t = Vec::new();
-    let mut mass = Vec::new();
-    let mut pv = Vec::new();
-    let mut sv = Vec::new();
-    let mut t0 = None;
-    for r in &doc.records {
-        let Some(sec) = elapsed_secs(&r.timestamp) else { continue };
-        let base = *t0.get_or_insert(sec);
-        let mut e = sec - base;
-        if e < 0.0 {
-            e += 86400.0;
-        }
-        t.push(e);
-        mass.push(r.mass.unwrap_or(f64::NAN));
-        pv.push(r.furnace_pv.unwrap_or(f64::NAN));
-        sv.push(r.furnace_sv.unwrap_or(f64::NAN));
-    }
-    if t.len() < 2 {
-        return None;
-    }
-    let base = std::path::Path::new(path)
+    import_session_from(path)
+}
+
+use calamine::{Data, Reader};
+
+/// Имя сессии для заголовка: по файлу.
+fn session_name(path: &str) -> String {
+    std::path::Path::new(path)
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "session.json".into());
+        .unwrap_or_else(|| "session".into())
+}
+
+/// Время из ячейки: ISO-строка, ЧЧ:ММ:СС или число Excel (доли суток).
+fn clock_secs(text: &str) -> Option<f64> {
+    let mut it = text.split(':');
+    let h: f64 = it.next()?.trim().parse().ok()?;
+    let m: f64 = it.next()?.trim().parse().ok()?;
+    let s: f64 = it
+        .next()
+        .map(|x| x.split('.').next().unwrap_or("0").trim().parse().unwrap_or(0.0))
+        .unwrap_or(0.0);
+    Some(h * 3600.0 + m * 60.0 + s)
+}
+
+fn parse_time_cell(value: &str) -> Option<f64> {
+    let text = value.trim().trim_matches('"');
+    if text.is_empty() {
+        return None;
+    }
+    if let Some(pos) = text.find('T') {
+        return clock_secs(&text[pos + 1..]);
+    }
+    if text.contains(':') {
+        return clock_secs(text);
+    }
+    if let Ok(v) = text.parse::<f64>() {
+        let frac = v - v.floor();
+        return Some((frac * 86400.0).rem_euclid(86400.0));
+    }
+    None
+}
+
+fn to_num(value: &str) -> Option<f64> {
+    let t = value.trim().trim_matches('"').replace(',', ".");
+    if t.is_empty() || t == "--" || t.eq_ignore_ascii_case("nan") || t.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    t.parse::<f64>().ok()
+}
+
+/// Сборка сессии из колонок: время в секундах суток, остальное может быть пустым.
+fn build_session(
+    name: String,
+    secs: Vec<Option<f64>>,
+    mass: Vec<Option<f64>>,
+    pv: Vec<Option<f64>>,
+    sv: Vec<Option<f64>>,
+) -> Option<Session> {
+    let n = secs.len();
+    if n < 2 {
+        return None;
+    }
+    let first = secs.iter().flatten().next().copied();
+    let mut t = Vec::with_capacity(n);
+    let mut prev_abs: Option<f64> = None;
+    let mut shift = 0.0_f64;
+    for (i, entry) in secs.iter().enumerate() {
+        let abs = match entry {
+            Some(v) => *v,
+            None => match prev_abs {
+                Some(p) => p + 1.0,
+                None => i as f64,
+            },
+        };
+        if let Some(p) = prev_abs {
+            if abs + shift < p {
+                shift += 86400.0;
+            }
+        }
+        prev_abs = Some(abs + shift);
+        t.push(abs + shift);
+    }
+    let base0 = t[0];
+    for v in t.iter_mut() {
+        *v -= base0;
+    }
+    for i in 1..t.len() {
+        if t[i] < t[i - 1] {
+            t[i] = t[i - 1] + 1.0;
+        }
+    }
+    let conv = |src: Vec<Option<f64>>| -> Vec<f64> {
+        let mut out: Vec<f64> = src.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect();
+        out.resize(n, f64::NAN);
+        out
+    };
     Some(Session {
-        name: base,
-        records: t.len(),
-        base_sec: t0.unwrap_or(0.0),
+        name,
+        records: n,
+        base_sec: first.unwrap_or(0.0) % 86400.0,
         t,
-        mass,
-        pv,
-        sv,
+        mass: conv(mass),
+        pv: conv(pv),
+        sv: conv(sv),
     })
+}
+
+fn parse_session_json(raw: &str, name: String) -> Option<Session> {
+    let doc: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let recs = doc.get("records")?;
+    if let Some(arr) = recs.as_array() {
+        // формат v1: список записей
+        let mut secs = Vec::with_capacity(arr.len());
+        let mut mass = Vec::with_capacity(arr.len());
+        let mut pv = Vec::with_capacity(arr.len());
+        let mut sv = Vec::with_capacity(arr.len());
+        for r in arr {
+            let ts = r.get("timestamp").and_then(|v| v.as_str()).unwrap_or("");
+            secs.push(parse_time_cell(ts));
+            mass.push(r.get("mass").and_then(|v| v.as_f64()));
+            pv.push(r.get("furnace_pv").and_then(|v| v.as_f64()));
+            sv.push(r.get("furnace_sv").and_then(|v| v.as_f64()));
+        }
+        return build_session(name, secs, mass, pv, sv);
+    }
+    // формат v2: колонки
+    let obj = recs.as_object()?;
+    let ts_col = obj.get("timestamp")?.as_array()?;
+    let secs: Vec<Option<f64>> = ts_col
+        .iter()
+        .map(|v| v.as_str().and_then(parse_time_cell))
+        .collect();
+    let column = |key: &str| -> Vec<Option<f64>> {
+        obj.get(key)
+            .and_then(|c| c.as_array())
+            .map(|a| {
+                a.iter()
+                    .map(|v| v.as_f64().or_else(|| v.as_str().and_then(to_num)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mass = column("mass");
+    let pv = column("furnace_pv");
+    let sv = column("furnace_sv");
+    build_session(name, secs, mass, pv, sv)
+}
+
+fn norm_header(text: &str) -> String {
+    let flat = text
+        .trim()
+        .to_lowercase()
+        .replace('ё', "е")
+        .replace(['_', '-', '(', ')', ',', '\u{00B0}'], " ");
+    flat.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn pick_column(headers: &[String], pred: impl Fn(&str) -> bool) -> Option<usize> {
+    headers.iter().position(|h| pred(&norm_header(h)))
+}
+
+/// Таблица: строка заголовков может быть не первой (шапка отчёта сверху).
+fn session_from_table(headers: Vec<String>, rows: Vec<Vec<String>>, name: String) -> Option<Session> {
+    if headers.is_empty() || rows.len() < 2 {
+        return None;
+    }
+    for shift in 0..rows.len().min(13) {
+        let (hdrs, data) = if shift == 0 {
+            (headers.clone(), rows.clone())
+        } else {
+            (rows[shift - 1].clone(), rows[shift..].to_vec())
+        };
+        if let Some(sess) = build_from_headers(hdrs, data, name.clone()) {
+            return Some(sess);
+        }
+    }
+    None
+}
+
+fn build_from_headers(headers: Vec<String>, rows: Vec<Vec<String>>, name: String) -> Option<Session> {
+    if headers.is_empty() || rows.len() < 2 {
+        return None;
+    }
+    let el_idx = pick_column(&headers, |h| {
+        h.contains("время с")
+            || h.contains("elapsed")
+            || h.contains("сек")
+            || h.contains("seconds")
+            || h.contains("time s")
+    });
+    let ts_idx = pick_column(&headers, |h| {
+        let time_word = h.contains("время") || h.contains("time");
+        (h.contains("timestamp") || (time_word && !h.contains("время с") && !h.contains("сек")))
+            || h.contains("дата")
+    });
+    let mass_idx = pick_column(&headers, |h| {
+        h.contains("mass") || h.contains("масса") || h.contains("вес")
+    });
+    let pv_idx = pick_column(&headers, |h| {
+        h.contains("furnace pv")
+            || (h.contains("pv") && !h.contains("sv"))
+            || h.contains("камера")
+            || (h.contains("температура") && !h.contains("термопар"))
+    });
+    let sv_idx = pick_column(&headers, |h| {
+        h.contains("furnace sv")
+            || h.contains("термопар")
+            || (h.contains("sv") && !h.contains("pv"))
+    });
+
+    if mass_idx.is_none() && pv_idx.is_none() && sv_idx.is_none() {
+        return None;
+    }
+
+    let cell = |row: &Vec<String>, idx: Option<usize>| -> String {
+        idx.and_then(|i| row.get(i)).cloned().unwrap_or_default()
+    };
+
+    let mut secs = Vec::with_capacity(rows.len());
+    let mut mass = Vec::with_capacity(rows.len());
+    let mut pv = Vec::with_capacity(rows.len());
+    let mut sv = Vec::with_capacity(rows.len());
+    let mut synthetic = 0.0_f64;
+    for row in &rows {
+        let raw_ts = cell(row, ts_idx);
+        // числовая колонка «Время, с» точнее строки ЧЧ:ММ:СС
+        let elapsed = to_num(&cell(row, el_idx)).filter(|v| v.is_finite() && *v >= 0.0);
+        let sec = match elapsed {
+            Some(v) => v,
+            None => parse_time_cell(&raw_ts).unwrap_or(synthetic),
+        };
+        synthetic = sec + 1.0;
+        secs.push(Some(sec));
+        mass.push(to_num(&cell(row, mass_idx)));
+        pv.push(to_num(&cell(row, pv_idx)));
+        sv.push(to_num(&cell(row, sv_idx)));
+    }
+    build_session(name, secs, mass, pv, sv)
+}
+
+fn read_csv_table(raw: &str) -> Option<(Vec<String>, Vec<Vec<String>>)> {
+    let mut lines = raw.lines().filter(|l| !l.trim().is_empty());
+    let head = lines.next()?;
+    let delim = if head.contains(';') {
+        ';'
+    } else if head.contains('\t') {
+        '\t'
+    } else {
+        ','
+    };
+    let split = |line: &str| -> Vec<String> {
+        line.split(delim)
+            .map(|c| c.trim().trim_matches('"').to_string())
+            .collect()
+    };
+    let headers = split(head.trim_start_matches('\u{feff}'));
+    let rows: Vec<Vec<String>> = lines.map(split).collect();
+    Some((headers, rows))
+}
+
+fn read_xlsx_table(path: &str) -> Option<(Vec<String>, Vec<Vec<String>>)> {
+    let mut wb = calamine::open_workbook_auto(path).ok()?;
+    let names = wb.sheet_names().to_vec();
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for sheet in &names {
+        let range = match wb.worksheet_range(sheet) {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        rows.clear();
+        for row in range.rows() {
+            rows.push(
+                row.iter()
+                    .map(|cell| match cell {
+                        Data::Empty => String::new(),
+                        Data::String(s) => s.clone(),
+                        Data::Float(v) => v.to_string(),
+                        Data::Int(v) => v.to_string(),
+                        Data::Bool(v) => v.to_string(),
+                        Data::DateTime(d) => d.as_f64().to_string(),
+                        _ => String::new(),
+                    })
+                    .collect(),
+            );
+        }
+        let probe: String = rows
+            .iter()
+            .take(20)
+            .flat_map(|r| r.iter().cloned())
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        if probe.contains("масса") || probe.contains("mass") || probe.contains("pv") {
+            break;
+        }
+    }
+    if rows.len() < 2 {
+        return None;
+    }
+    let headers = rows.remove(0);
+    Some((headers, rows))
+}
+
+/// Универсальный импорт: JSON сессии (v1 и v2), CSV, Excel.
+fn import_session_from(path: &str) -> Option<Session> {
+    let name = session_name(path);
+    let lower = path.to_lowercase();
+    if lower.ends_with(".json") {
+        let raw = std::fs::read_to_string(path).ok()?;
+        return parse_session_json(&raw, name);
+    }
+    if lower.ends_with(".csv") || lower.ends_with(".txt") {
+        let raw = std::fs::read_to_string(path).ok()?;
+        let (headers, rows) = read_csv_table(&raw)?;
+        return session_from_table(headers, rows, name);
+    }
+    if lower.ends_with(".xlsx") || lower.ends_with(".xls") {
+        let (headers, rows) = read_xlsx_table(path)?;
+        return session_from_table(headers, rows, name);
+    }
+    None
 }
 
 fn fmt_hms(sec: f64) -> String {
@@ -773,6 +1168,16 @@ fn fmt_mmss(sec: f64) -> String {
 }
 
 // ================= состояние =================
+/// Результаты фоновых заданий окна «Настройки» (UI-поток только принимает).
+enum IoMsg {
+    Ports(Vec<(String, String)>, String),
+    Scan { scale: String, furnace: String, msg: String, ports: Vec<(String, String)> },
+    Scale(String),
+    Furnace(String),
+    Saved(bool),
+    External(String),
+}
+
 struct App {
     tab: usize, // 0 График, 1 Таблица, 2 Отчёт
     sidebar: bool,
@@ -809,6 +1214,32 @@ struct App {
     acq_rx: Option<std::sync::mpsc::Receiver<devices_rs::Sample>>,
     collecting: bool,
     paused: bool,
+    zoom_x: f64, // доля видимого диапазона по X (1.0 = вся сессия)
+    settings_msg: String,
+    /// Полный список портов: (имя, описание) из SetupAPI/реестра.
+    settings_ports: Vec<(String, String)>,
+    settings_auto_detect: bool,
+    settings_autosave: bool,
+    settings_values: std::collections::HashMap<String, String>,
+    /// Канал фоновых заданий: I/O запрещён в UI-потоке.
+    io_tx: std::sync::mpsc::Sender<IoMsg>,
+    io_rx: std::sync::mpsc::Receiver<IoMsg>,
+    settings_busy: bool,
+    notice: Option<(String, std::time::Instant)>,
+    undo: Vec<Session>,
+    redo: Vec<Session>,
+    tbl_query: String,
+    step_sec: f64,
+    filter_win: usize,
+    cut_a: f64,
+    cut_b: f64,
+    dtg_win: usize,
+    dtg_thr: f64,
+    mk_a: f64,
+    mk_b: f64,
+    mk_res: String,
+    rep_opts: bool,
+    rep_formulas: bool,
     live_mass: Option<f64>,
     live_pv: Option<f64>,
     live_sv: Option<f64>,
@@ -850,15 +1281,118 @@ const CALC: [(&str, bool); 9] = [
     ("Шум", false),
 ];
 
+/// Скользящее среднее как plot_series_helpers.smooth_values (окно назад включительно).
+fn smooth_values(values: &[f64], window: usize) -> Vec<f64> {
+    if window <= 1 {
+        return values.to_vec();
+    }
+    let mut out = Vec::with_capacity(values.len());
+    for i in 0..values.len() {
+        let start = i.saturating_sub(window - 1);
+        let chunk: Vec<f64> = values[start..=i]
+            .iter()
+            .copied()
+            .filter(|v| v.is_finite())
+            .collect();
+        out.push(if chunk.is_empty() {
+            f64::NAN
+        } else {
+            chunk.iter().sum::<f64>() / chunk.len() as f64
+        });
+    }
+    out
+}
+
+/// DTG как plot_series_helpers.dtg_values: (v[i]-v[i-1]) / Δt_min, разрыв по NaN.
+fn dtg_values(t: &[f64], values: &[f64]) -> Vec<f64> {
+    let mut out = vec![f64::NAN; values.len()];
+    let mut prev: Option<(f64, f64)> = None;
+    for i in 0..values.len().min(t.len()) {
+        if !values[i].is_finite() {
+            prev = None;
+            continue;
+        }
+        if let Some((pt, pv)) = prev {
+            let minutes = (t[i] - pt) / 60.0;
+            out[i] = if minutes <= 0.0 {
+                f64::NAN
+            } else {
+                (values[i] - pv) / minutes
+            };
+        }
+        prev = Some((t[i], values[i]));
+    }
+    out
+}
+
+/// Ищет файл шрифта без привязки к Windows:
+/// папка fonts рядом с exe, затем системные каталоги шрифтов.
+fn font_bytes(name: &str) -> Option<Vec<u8>> {
+    let mut roots: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(d) = exe.parent() {
+            roots.push(d.join("fonts"));
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(windir) = std::env::var("WINDIR") {
+            roots.push(std::path::PathBuf::from(windir).join("Fonts"));
+        }
+        roots.push(std::path::PathBuf::from(r"C:\Windows\Fonts"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        roots.push(std::path::PathBuf::from("/usr/share/fonts"));
+        roots.push(std::path::PathBuf::from("/usr/local/share/fonts"));
+        if let Ok(home) = std::env::var("HOME") {
+            roots.push(std::path::PathBuf::from(home).join(".fonts"));
+        }
+    }
+    // прямой путь
+    for r in &roots {
+        let p = r.join(name);
+        if let Ok(b) = std::fs::read(&p) {
+            return Some(b);
+        }
+    }
+    // обход подкаталогов (Linux раскладывает шрифты по папкам)
+    fn walk(dir: &std::path::Path, name: &str, depth: u8) -> Option<Vec<u8>> {
+        if depth == 0 {
+            return None;
+        }
+        let rd = std::fs::read_dir(dir).ok()?;
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if let Some(b) = walk(&p, name, depth - 1) {
+                    return Some(b);
+                }
+            } else if p.file_name().map(|f| f.to_string_lossy().eq_ignore_ascii_case(name)).unwrap_or(false) {
+                if let Ok(b) = std::fs::read(&p) {
+                    return Some(b);
+                }
+            }
+        }
+        None
+    }
+    for r in &roots {
+        if let Some(b) = walk(r, name, 3) {
+            return Some(b);
+        }
+    }
+    None
+}
+
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // шрифты оригинала
         let mut fonts = egui::FontDefinitions::default();
-        for (path, name, to_end) in [
-            (r"C:\Windows\Fonts\segoeui.ttf", "segoeui", false),
-            (r"C:\Windows\Fonts\seguisym.ttf", "seguisym", true),
+        for (file, name, to_end) in [
+            ("segoeui.ttf", "segoeui", false),
+            ("seguisym.ttf", "seguisym", true),
         ] {
-            if let Ok(bytes) = std::fs::read(path) {
+            if let Some(bytes) = font_bytes(file) {
                 fonts.font_data.insert(
                     name.to_string(),
                     std::sync::Arc::new(egui::FontData::from_owned(bytes)),
@@ -873,7 +1407,7 @@ impl App {
             }
         }
         // жирный: Segoe UI Bold отдельным семейством (egui не умеет вес)
-        if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeuib.ttf") {
+        if let Some(bytes) = font_bytes("segoeuib.ttf") {
             fonts.font_data.insert(
                 "segoeuib".to_string(),
                 std::sync::Arc::new(egui::FontData::from_owned(bytes)),
@@ -884,7 +1418,7 @@ impl App {
             );
         }
         // Segoe UI Semibold — orig использует именно его (font=("Segoe UI Semibold", ...))
-        if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\seguisb.ttf") {
+        if let Some(bytes) = font_bytes("seguisb.ttf") {
             fonts.font_data.insert(
                 "seguisb".to_string(),
                 std::sync::Arc::new(egui::FontData::from_owned(bytes)),
@@ -895,7 +1429,7 @@ impl App {
             );
         }
         // Consolas — моноширинный для формул (orig: "Consolas" в help_dialogs)
-        if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\consola.ttf") {
+        if let Some(bytes) = font_bytes("consola.ttf") {
             fonts.font_data.insert(
                 "consola".to_string(),
                 std::sync::Arc::new(egui::FontData::from_owned(bytes)),
@@ -909,16 +1443,37 @@ impl App {
         // режим (1 точка =1 пиксель), шрифты компенсируем через fk()
         let native_ppp = cc.egui_ctx.pixels_per_point();
         FONT_K.store(native_ppp.to_bits(), Ordering::Relaxed);
-        cc.egui_ctx.set_pixels_per_point(1.0);
+        // масштаб один раз, по физическому размеру монитора
+        let mon = cc
+            .egui_ctx
+            .input(|i| i.viewport().monitor_size)
+            .unwrap_or(egui::vec2(2560.0, 1334.0));
+        // monitor_size в точках: физический = точки * native_ppp
+        let mut zoom = ((mon.x * native_ppp) / 2560.0)
+            .min((mon.y * native_ppp) / 1334.0)
+            .clamp(0.4, 1.0);
+        // отладка: FUSION_UI_PPP=0.47 имитирует экран 1200x800
+        if let Ok(v) = std::env::var("FUSION_UI_PPP") {
+            if let Ok(z) = v.parse::<f32>() {
+                zoom = z;
+            }
+        }
+        cc.egui_ctx.set_pixels_per_point(zoom);
+        // шрифт не должен мельчать вместе с геометрией: компенсируем масштаб
+        let font_k = native_ppp * (1.0 / zoom.max(0.4)).min(1.12);
+        FONT_K.store(font_k.to_bits(), Ordering::Relaxed);
+        log_click(&format!("autoscale mon {:.0}x{:.0} ppp {zoom:.3}", mon.x, mon.y));
         cc.egui_ctx.set_fonts(fonts);
 
         let mut v = egui::Visuals::dark();
         v.panel_fill = APP_BG();
         v.override_text_color = Some(TEXT());
         cc.egui_ctx.set_visuals(v);
+        ui::theme::install_widget_style(&cc.egui_ctx);
 
+        let (io_tx, io_rx) = std::sync::mpsc::channel::<IoMsg>();
         let mut app = Self {
-            tab: 0,
+            tab: std::env::var("FUSION_TAB").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             sidebar: true,
             nav: NAV.iter().map(|x| x.1).collect(),
             disp: DISP.iter().map(|x| x.1).collect(),
@@ -938,7 +1493,10 @@ impl App {
             tbl_from: 0,
             tbl_q: String::new(),
             tbl_from_start: true,
-            sess: load_session(),
+            sess: std::env::var("FUSION_IMPORT")
+                .ok()
+                .and_then(|p| import_session_from(&p))
+                .or_else(load_session),
             port_scale: String::new(),
             port_furnace: String::new(),
             test_mode: false,
@@ -954,6 +1512,30 @@ impl App {
             acq_rx: None,
             collecting: false,
             paused: false,
+            zoom_x: 1.0,
+            settings_msg: String::new(),
+            settings_ports: Vec::new(),
+            settings_auto_detect: true,
+            settings_autosave: true,
+            settings_values: ui::settings::load_values(&ui::settings::config_file_path()),
+            io_tx,
+            io_rx,
+            settings_busy: false,
+            notice: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            tbl_query: String::new(),
+            step_sec: 1.0,
+            filter_win: 5,
+            cut_a: 0.0,
+            cut_b: 60.0,
+            dtg_win: 5,
+            dtg_thr: 0.0,
+            mk_a: 0.0,
+            mk_b: 0.0,
+            mk_res: String::new(),
+            rep_opts: std::env::var("FUSION_REP_OPTS").is_ok(),
+            rep_formulas: true,
             live_mass: None,
             live_pv: None,
             live_sv: None,
@@ -961,6 +1543,79 @@ impl App {
             live_furnace_ok: false,
             live_samples: 0,
         };
+        // первичный опрос портов/приборов — в фоне, UI-поток не блокируем
+        let auto = app
+            .settings_values
+            .get("app.auto_detect_ports")
+            .map(|v| v == "true")
+            .unwrap_or(true);
+        let first_job = if auto { ui::settings::Job::Scan } else { ui::settings::Job::Ports };
+        app.spawn_job(first_job, &cc.egui_ctx);
+        // проверочные хуки: FUSION_FLAGS=calc6,calc0 — включить режимы расчётов
+        if let Ok(list) = std::env::var("FUSION_FLAGS") {
+            for part in list.split(',') {
+                let part = part.trim();
+                if let Some(n) = part.strip_prefix("calc").and_then(|x| x.parse::<usize>().ok()) {
+                    if n < app.calc.len() {
+                        app.calc[n] = true;
+                    }
+                }
+                if let Some(n) = part.strip_prefix("disp").and_then(|x| x.parse::<usize>().ok()) {
+                    if n < app.disp.len() {
+                        app.disp[n] = true;
+                    }
+                }
+            }
+        }
+        // проверочный вырез: FUSION_CUT="начало,конец" в секундах
+        if let Ok(spec) = std::env::var("FUSION_CUT") {
+            if let Some((a, b)) = spec.split_once(',') {
+                if let (Ok(a), Ok(b)) = (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
+                    app.remove_range(a, b);
+                }
+            }
+        }
+        // проверочный автоэкспорт: FUSION_EXPORT=<путь.xlsx>
+        if let Ok(path) = std::env::var("FUSION_EXPORT") {
+            if let Some(s) = &app.sess {
+                export_session_xlsx(s, &path);
+            }
+        }
+        // отладка: FUSION_CLICK=calc6,nav3,disp8 нажимает кнопки при старте
+        if let Ok(keys) = std::env::var("FUSION_CLICK") {
+            for k in keys.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()) {
+                let idx: usize = k
+                    .chars()
+                    .filter(|c| c.is_ascii_digit())
+                    .collect::<String>()
+                    .parse()
+                    .unwrap_or(0);
+                if k.starts_with("nav") {
+                    if idx < app.nav.len() {
+                        app.nav[idx] = !app.nav[idx];
+                    }
+                    match idx {
+                        6 => {
+                            app.nav[6] = false;
+                            app.modal = Some("scale");
+                            app.modal_fresh = true;
+                        }
+                        3 => app.zoom_x = (app.zoom_x * 0.7).clamp(0.01, 1.0),
+                        4 => app.zoom_x = (app.zoom_x * 0.85).clamp(0.01, 1.0),
+                        5 => app.zoom_x = 1.0,
+                        _ => {}
+                    }
+                } else if k.starts_with("disp") {
+                    if idx < app.disp.len() {
+                        app.disp[idx] = !app.disp[idx];
+                    }
+                } else if k.starts_with("calc") {
+                    if idx < app.calc.len() {
+                        app.calc[idx] = !app.calc[idx];
+                    }
+                }
+            }
+        }
         // отладка скриншотов: FUSION_MODAL=help|tools|about открывает модалку при старте
         if let Ok(k) = std::env::var("FUSION_MODAL") {
             let key: &'static str = match k.as_str() {
@@ -969,6 +1624,11 @@ impl App {
                 "about" => "about",
                 "settings" => "settings",
                 "scale" => "scale",
+                "step" => "step",
+                "cut" => "cut",
+                "dtg" => "dtg",
+                "markers" => "markers",
+                "sync" => "sync",
                 _ => "help",
             };
             app.modal = Some(key);
@@ -992,6 +1652,10 @@ impl App {
                 app.port_furnace = p;
             }
             app.start_collection();
+        }
+        // автопоиск COM-портов при запуске: галочка «Автопоиск COM-портов при запуске»
+        if app.settings_auto_detect {
+            app.settings_msg = app.run_settings_action("scan");
         }
         app
     }
@@ -1145,8 +1809,46 @@ fn vtext_f(
     ui.painter().add(shape);
 }
 
+/// Сохранение сессии в Excel теми же колонками, что читает импорт.
+fn export_session_xlsx(s: &Session, path: &str) -> bool {
+    let mut wb = rust_xlsxwriter::Workbook::new();
+    let ws = wb.add_worksheet();
+    let headers = [
+        "№",
+        "Время",
+        "Время, с",
+        "Масса, г",
+        "Камера PV, °C",
+        "Термопара SV, °C",
+    ];
+    for (i, h) in headers.iter().enumerate() {
+        let _ = ws.write_string(0, i as u16, *h);
+    }
+    for i in 0..s.t.len() {
+        let row = (i + 1) as u32;
+        let _ = ws.write_number(row, 0, (i + 1) as f64);
+        let _ = ws.write_string(row, 1, fmt_hms((s.base_sec + s.t[i]).round()));
+        let _ = ws.write_number(row, 2, s.t[i]);
+        if s.mass[i].is_finite() {
+            let _ = ws.write_number(row, 3, s.mass[i]);
+        }
+        if s.pv[i].is_finite() {
+            let _ = ws.write_number(row, 4, s.pv[i]);
+        }
+        if s.sv[i].is_finite() {
+            let _ = ws.write_number(row, 5, s.sv[i]);
+        }
+    }
+    wb.save(path).is_ok()
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let _ft = FrameTimer(std::time::Instant::now());
+        self.poll_io();
+        if self.settings_busy {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+        }
         if self.collecting {
             self.poll_samples();
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
@@ -1159,8 +1861,11 @@ impl eframe::App for App {
 
         // ---------- вертикальные полосы (замеры при h=1334) ----------
         let top = rect.top();
-        let controls_top = rect.bottom() - 14.0 - 48.0;
-        let status_top = controls_top - 21.0 - 228.0;
+        // нижнее поле выше: график получается прямоугольным, а не квадратным
+        const CONTROLS_H: f32 = 56.0;
+        const STATUS_H: f32 = 300.0;
+        let controls_top = rect.bottom() - 14.0 - CONTROLS_H;
+        let status_top = controls_top - 24.0 - STATUS_H;
         let content_bottom = status_top - 10.0;
         let content_top = top + 181.0;
 
@@ -1224,7 +1929,7 @@ impl eframe::App for App {
             SUBTEXT(),
             egui::Align2::LEFT_CENTER,
         );
-        button(
+        if button(
             ui,
             egui::Rect::from_min_size(egui::pos2(X(563.0), ty), egui::vec2(63.0 * sx, th)),
             "t_fontminus",
@@ -1232,16 +1937,19 @@ impl eframe::App for App {
             Style::Bordered,
             TEXT(),
             10.0,
-        );
+        ) {
+            let v = (font_user() - 0.1).clamp(0.7, 1.6);
+            FONT_USER.store(v.to_bits(), Ordering::Relaxed);
+        }
         label(
             ui,
             egui::pos2(X(657.0), ty + th / 2.0),
-            "100%",
+            &format!("{:.0}%", font_user() * 100.0),
             14.0,
             TEXT(),
             egui::Align2::CENTER_CENTER,
         );
-        button(
+        if button(
             ui,
             egui::Rect::from_min_size(egui::pos2(X(689.0), ty), egui::vec2(63.0 * sx, th)),
             "t_fontplus",
@@ -1249,8 +1957,11 @@ impl eframe::App for App {
             Style::Bordered,
             TEXT(),
             14.0,
-        );
-        button(
+        ) {
+            let v = (font_user() + 0.1).clamp(0.7, 1.6);
+            FONT_USER.store(v.to_bits(), Ordering::Relaxed);
+        }
+        if button(
             ui,
             egui::Rect::from_min_size(egui::pos2(X(759.0), ty), egui::vec2(152.0 * sx, th)),
             "t_reset",
@@ -1258,8 +1969,10 @@ impl eframe::App for App {
             Style::Bordered,
             TEXT(),
             14.0,
-        );
-        button(
+        ) {
+            FONT_USER.store(1.0f32.to_bits(), Ordering::Relaxed);
+        }
+        if button(
             ui,
             egui::Rect::from_min_size(egui::pos2(X(922.0), ty), egui::vec2(63.0 * sx, th)),
             "t_undo",
@@ -1267,8 +1980,18 @@ impl eframe::App for App {
             Style::Bordered,
             c(0x53, 0x62, 0x73),
             16.0,
-        );
-        button(
+        ) {
+            if let Some(prev) = self.undo.pop() {
+                if let Some(cur) = self.sess.take() {
+                    self.redo.push(cur);
+                }
+                self.sess = Some(prev);
+                self.notice = Some(("Откат выполнен".to_string(), std::time::Instant::now()));
+            } else {
+                self.notice = Some(("Нет действий для отката".to_string(), std::time::Instant::now()));
+            }
+        }
+        if button(
             ui,
             egui::Rect::from_min_size(egui::pos2(X(992.0), ty), egui::vec2(63.0 * sx, th)),
             "t_redo",
@@ -1276,12 +1999,33 @@ impl eframe::App for App {
             Style::Bordered,
             c(0x53, 0x62, 0x73),
             16.0,
-        );
+        ) {
+            if let Some(next) = self.redo.pop() {
+                if let Some(cur) = self.sess.take() {
+                    self.undo.push(cur);
+                }
+                self.sess = Some(next);
+                self.notice = Some(("Возврат выполнен".to_string(), std::time::Instant::now()));
+            } else {
+                self.notice = Some(("Нет действий для возврата".to_string(), std::time::Instant::now()));
+            }
+        }
+        let step_line = {
+            let fresh = self
+                .notice
+                .as_ref()
+                .filter(|(_, at)| at.elapsed().as_secs_f32() < 5.0)
+                .map(|(m, _)| m.clone());
+            match fresh {
+                Some(m) => format!("Шаг: {m}"),
+                None => "Шаг: Действий пока нет".to_string(),
+            }
+        };
         label(
             ui,
             egui::pos2(X(1069.0), ty + th / 2.0),
-            "Шаг: Действий пока нет",
-            13.0,
+            &step_line,
+            12.0,
             SUBTEXT(),
             egui::Align2::LEFT_CENTER,
         );
@@ -1411,20 +2155,39 @@ impl eframe::App for App {
 
         // ---------- статус-карточки ----------
         let card_w = (w - 36.0 - 40.0) / 5.0;
-        let mass_txt = match self.live_mass {
+        // live-значения, иначе последняя точка загруженной сессии
+        let tail = |v: &[f64]| v.last().copied().filter(|x| x.is_finite());
+        let mass_v = self
+            .live_mass
+            .or_else(|| self.sess.as_ref().and_then(|s| tail(&s.mass)));
+        let pv_v = self
+            .live_pv
+            .or_else(|| self.sess.as_ref().and_then(|s| tail(&s.pv)));
+        let sv_v = self
+            .live_sv
+            .or_else(|| self.sess.as_ref().and_then(|s| tail(&s.sv)));
+        let mass_txt = match mass_v {
             Some(v) => format!("{v:.3}"),
             None => "--".to_string(),
         };
-        let pv_txt = match self.live_pv {
+        let pv_txt = match pv_v {
             Some(v) => format!("{v:.1}"),
             None => "--".to_string(),
         };
-        let sv_txt = match self.live_sv {
+        let sv_txt = match sv_v {
             Some(v) => format!("{v:.1}"),
             None => "--".to_string(),
         };
+        let has_sess = self.sess.is_some();
+        let init_mass = self
+            .sess
+            .as_ref()
+            .and_then(|s| s.mass.iter().copied().find(|v| v.is_finite()));
         let scale_note = if !self.collecting {
-            "Ожидание данных".to_string()
+            match init_mass {
+                Some(v) => format!("Начальная: {v:.3} г"),
+                None => "Ожидание данных".to_string(),
+            }
         } else if self.live_scale_ok {
             "Весы подключены".to_string()
         } else {
@@ -1438,30 +2201,55 @@ impl eframe::App for App {
             format!("Печь: нет связи ({})", self.port_furnace)
         };
         let status_big = if !self.collecting {
-            "Ожидание".to_string()
+            if has_sess { "Сессия".to_string() } else { "Ожидание".to_string() }
         } else if self.paused {
             "Пауза".to_string()
         } else {
             "Идёт сбор".to_string()
         };
         let status_note = if !self.collecting {
-            "Нажмите «Старт»".to_string()
+            match self.sess.as_ref() {
+                Some(s) => format!("Загружено записей: {}", s.records),
+                None => "Нажмите «Старт»".to_string(),
+            }
         } else {
             format!("Отсчётов: {}", self.live_samples)
         };
-        let time_txt = match self.sess.as_ref().and_then(|s| s.t.last().copied()) {
-            Some(t) => {
-                let total = t.max(0.0) as u64;
-                format!("{:02}:{:02}", total / 60, total % 60)
-            }
-            None => "--:--".to_string(),
+        // время: ЧЧ:ММ:СС от начала сессии, как в оригинале
+        let (time_txt, time_note) = match self.sess.as_ref() {
+            Some(s) => match s.t.last().copied() {
+                Some(t) => {
+                    let total = t.max(0.0) as u64;
+                    let (h, m, sec) = (total / 3600, (total % 3600) / 60, total % 60);
+                    let base = s.base_sec.max(0.0) as u64;
+                    let start = format!(
+                        "{:02}:{:02}:{:02}",
+                        (base / 3600) % 24,
+                        (base % 3600) / 60,
+                        base % 60
+                    );
+                    let end_all = base + total;
+                    let end = format!(
+                        "{:02}:{:02}:{:02}",
+                        (end_all / 3600) % 24,
+                        (end_all % 3600) / 60,
+                        end_all % 60
+                    );
+                    (
+                        format!("{h:02}:{m:02}:{sec:02}"),
+                        format!("Начало: {start} · Конец: {end}"),
+                    )
+                }
+                None => ("--:--:--".to_string(), "Начало: --".to_string()),
+            },
+            None => ("--:--:--".to_string(), "Текущее: --".to_string()),
         };
         let cards: [(&str, String, &str, String, egui::Color32); 5] = [
             ("Масса", mass_txt, "g", scale_note, ACCENT()),
             ("t Камера PV", pv_txt, "°C", furnace_note.clone(), HEAT()),
             ("Термопара SV", sv_txt, "°C", furnace_note.clone(), WARNING()),
             ("Статус", status_big, "", status_note, ACCENT()),
-            ("Время", time_txt, "", "Текущее: --".to_string(), GREY),
+            ("Время", time_txt, "", time_note, GREY),
         ];
         let xs = [19.0, 526.0, 1033.0, 1540.0, 2047.0];
         let ws = [494.0, 494.0, 494.0, 494.0, 494.0];
@@ -1469,7 +2257,7 @@ impl eframe::App for App {
             let x = rect.left() + xs[i];
             let r = egui::Rect::from_min_size(
                 egui::pos2(x, status_top),
-                egui::vec2(ws[i], 228.0),
+                egui::vec2(ws[i], STATUS_H),
             );
             p.rect_filled(r, 0.0, CARD());
             p.rect_stroke(
@@ -1593,6 +2381,7 @@ impl eframe::App for App {
                         }
                     }
                     3 => {
+                        self.snapshot();
                         self.stop_collection();
                         self.sess = None;
                         self.live_mass = None;
@@ -1600,8 +2389,32 @@ impl eframe::App for App {
                         self.live_sv = None;
                         self.live_samples = 0;
                     }
+                    4 => {
+                        let msg = self.scale_command(true);
+                        self.notice = Some((msg, std::time::Instant::now()));
+                    }
+                    5 => {
+                        let msg = self.scale_command(false);
+                        self.notice = Some((msg, std::time::Instant::now()));
+                    }
                     _ => {}
                 }
+            }
+        }
+        // сообщение о команде приборам: 5 секунд над кнопками
+        if let Some((msg, at)) = self.notice.clone() {
+            if at.elapsed().as_secs_f32() < 0.0 {
+                let w = 900.0 * sx;
+                let r = egui::Rect::from_min_size(
+                    egui::pos2(rect.center().x - w * 0.5, controls_top - 46.0),
+                    egui::vec2(w, 38.0),
+                );
+                ui.painter().rect_filled(r, 6.0, CARD());
+                ui.painter().rect_stroke(r, 6.0, egui::Stroke::new(1.0, ACCENT()), egui::StrokeKind::Inside);
+                label(ui, r.center(), &msg, 12.0, TEXT(), egui::Align2::CENTER_CENTER);
+                ui.ctx().request_repaint();
+            } else {
+                self.notice = None;
             }
         }
         // выпадающие меню и модалки — самый верхний слой (после всех карточек)
@@ -1660,8 +2473,13 @@ impl App {
         // orig: полоса легенды без собственного фона — это часть контейнера графика
         let ly = legend.top() + 33.0;
         label(ui, egui::pos2(legend.left() + 12.0, ly), "Легенда:", 14.0, SUBTEXT(), egui::Align2::LEFT_CENTER);
+        let mass_legend = if self.calc.get(0).copied().unwrap_or(false) {
+            "DTG, г/мин"
+        } else {
+            "Масса"
+        };
         for (i, (name, color)) in [
-            ("Масса", MASS_C()),
+            (mass_legend, MASS_C()),
             ("t Камера PV", TEMP_C()),
             ("Термопара", SV_C),
         ]
@@ -1881,7 +2699,7 @@ impl App {
     fn side_btn(&mut self, ui: &egui::Ui, r: egui::Rect, key: String, label_txt: &str, on: bool) {
         let style = if on { Style::Accent } else { Style::Bordered };
         let txt = if on { DARK_ON() } else { TEXT() };
-        if button(ui, r, &key, label_txt, style, txt, 13.0) {
+        if button(ui, r, &key, label_txt, style, txt, 12.0) {
             // переключить флаг
             let idx: usize = key
                 .chars()
@@ -1893,19 +2711,81 @@ impl App {
                 if idx < self.nav.len() {
                     self.nav[idx] = !self.nav[idx];
                 }
+                // «Масштаб» открывает окно, «Приблизить» и «+/−» меняют видимый диапазон
+                match idx {
+                    6 => {
+                        self.nav[6] = false;
+                        self.modal = Some("scale");
+                        self.modal_fresh = true;
+                    }
+                    3 => self.zoom_x = (self.zoom_x * 0.7).clamp(0.01, 1.0),
+                    4 => self.zoom_x = (self.zoom_x * 0.85).clamp(0.01, 1.0),
+                    5 => self.zoom_x = 1.0,
+                    _ => {}
+                }
+                // «Вырезать»: применяем выделенный интервал и снимаем режим
+                if idx == 7 {
+                    self.nav[7] = false;
+                    self.modal = Some("cut");
+                    self.modal_fresh = true;
+                }
             } else if key.starts_with("disp") {
                 if idx < self.disp.len() {
-                    self.disp[idx] = !self.disp[idx];
+                    let on = !self.disp[idx];
+                    self.disp[idx] = on;
+                    // режимы отображения взаимоисключающие, как радиокнопки
+                    if on && idx <= 4 {
+                        for j in 0..5 {
+                            if j != idx {
+                                self.disp[j] = false;
+                            }
+                        }
+                    }
                 }
             } else if key.starts_with("calc") {
+                if key == "calc0g" {
+                    self.modal = Some("dtg");
+                    self.modal_fresh = true;
+                    return;
+                }
                 if idx < self.calc.len() {
                     self.calc[idx] = !self.calc[idx];
+                }
+                // «Маркеры» открывают окно A/B
+                if idx == 2 {
+                    self.calc[2] = false;
+                    self.modal = Some("markers");
+                    self.modal_fresh = true;
+                }
+                // «Шум» открывает настройки фильтра
+                if idx == 8 {
+                    self.calc[8] = false;
+                    self.modal = Some("step");
+                    self.modal_fresh = true;
                 }
             }
         }
     }
 
     // ============ белый график ============
+    /// Удаление точек в интервале времени [a, b] — как «Вырезать» в оригинале.
+    fn remove_range(&mut self, a: f64, b: f64) {
+        let Some(s) = &mut self.sess else {
+            return;
+        };
+        let keep: Vec<usize> = (0..s.t.len())
+            .filter(|&i| s.t[i] < a || s.t[i] > b)
+            .collect();
+        if keep.len() < 2 || keep.len() == s.t.len() {
+            return;
+        }
+        s.t = keep.iter().map(|&i| s.t[i]).collect();
+        s.mass = keep.iter().map(|&i| s.mass[i]).collect();
+        s.pv = keep.iter().map(|&i| s.pv[i]).collect();
+        s.sv = keep.iter().map(|&i| s.sv[i]).collect();
+        s.records = s.t.len();
+    }
+
     fn draw_plot(&self, ui: &egui::Ui, r: egui::Rect) {
         let p = ui.painter();
         p.rect_filled(r, 0.0, egui::Color32::WHITE);
@@ -1919,6 +2799,9 @@ impl App {
             egui::pos2(r.right() - 92.0, r.bottom() - 78.0),
         );
 
+        // painter с отсечением по области осей: данные не выходят за рамку
+        let pc = p.with_clip_rect(ax);
+
         let Some(s) = &self.sess else {
             label(
                 ui,
@@ -1931,12 +2814,73 @@ impl App {
             return;
         };
 
+        // режимы расчётов влияют на отрисовку, как в plotter.py
+        let smooth_on = self.calc.get(6).copied().unwrap_or(false);
+        let dtg_on = self.calc.get(0).copied().unwrap_or(false)
+            || self.calc.get(1).copied().unwrap_or(false);
+        let abs_on = self.calc.get(3).copied().unwrap_or(false);
+        let mass_vals: Vec<f64> = if dtg_on {
+            let mut d = dtg_values(&s.t, &s.mass);
+            if self.dtg_win > 1 {
+                d = smooth_values(&d, self.dtg_win);
+            }
+            if self.dtg_thr > 0.0 {
+                for v in d.iter_mut() {
+                    if v.is_finite() && v.abs() < self.dtg_thr {
+                        *v = 0.0;
+                    }
+                }
+            }
+            if abs_on {
+                for v in d.iter_mut() {
+                    if v.is_finite() {
+                        *v = v.abs();
+                    }
+                }
+            }
+            d
+        } else if smooth_on {
+            smooth_values(&s.mass, 5)
+        } else {
+            s.mass.clone()
+        };
+        // режим Δ: всё от первого значения
+        let delta_on = self.disp.get(4).copied().unwrap_or(false);
+        let mut pv_vals = s.pv.clone();
+        let mut sv_vals = s.sv.clone();
+        let mut mass_vals = mass_vals;
+        if delta_on {
+            let m0 = mass_vals.iter().find(|v| v.is_finite()).copied().unwrap_or(0.0);
+            let p0 = pv_vals.iter().find(|v| v.is_finite()).copied().unwrap_or(0.0);
+            let s0 = sv_vals.iter().find(|v| v.is_finite()).copied().unwrap_or(0.0);
+            mass_vals = mass_vals.iter().map(|v| v - m0).collect();
+            pv_vals = pv_vals.iter().map(|v| v - p0).collect();
+            sv_vals = sv_vals.iter().map(|v| v - s0).collect();
+        }
+        // нормализация: масса в процентах от начальной
+        let norm_on = self.calc.get(4).copied().unwrap_or(false);
+        if norm_on && !dtg_on {
+            let m0 = mass_vals.iter().find(|v| v.is_finite()).copied().unwrap_or(1.0);
+            if m0.abs() > 1e-12 {
+                mass_vals = mass_vals.iter().map(|v| v / m0 * 100.0).collect();
+            }
+        }
+        let mass_axis = if norm_on && !dtg_on {
+            "Масса, %"
+        } else if delta_on {
+            "ΔМасса (г)"
+        } else if dtg_on {
+            "DTG (г/мин)"
+        } else {
+            "Масса (г)"
+        };
+
         let t_end = *s.t.last().unwrap_or(&1.0);
         // как plotter._apply_limits: ось X до последней точки + 2 секунды
         let t_ax = (t_end + 2.0).max(1.0);
         let headroom = 1.0_f64; // plot_y_headroom из config.yaml
         let (mut mmin, mut mmax) = (f64::MAX, f64::MIN);
-        for v in &s.mass {
+        for v in &mass_vals {
             if v.is_finite() {
                 mmin = mmin.min(*v);
                 mmax = mmax.max(*v);
@@ -1964,7 +2908,41 @@ impl App {
         };
         let t_lo = 0.0_f64;
 
-        let xf = |t: f64| -> f32 { ax.left() + (t / t_ax) as f32 * ax.width() };
+        // видимый диапазон: zoom_x = 1.0 — вся сессия, меньше — приближение к концу
+        let t_view0 = (t_end * (1.0 - self.zoom_x)).max(0.0);
+        let t_view1 = (t_end + 2.0).max(t_view0 + 1.0);
+        let xf = |t: f64| -> f32 {
+            ax.left() + ((t - t_view0) / (t_view1 - t_view0)) as f32 * ax.width()
+        };
+        // выделение интервала мышью: рамка живёт в памяти кадра, «Вырезать» её применяет
+        let cut_drag = ui.interact(ax, egui::Id::new("cut_drag"), egui::Sense::drag());
+        if cut_drag.drag_started() || cut_drag.dragged() {
+            if let Some(pos) = ui.ctx().pointer_interact_pos() {
+                let t_now = (((pos.x - ax.left()) / ax.width()) as f64 * t_ax).clamp(0.0, t_ax);
+                let start = ui
+                    .data(|d| d.get_temp::<f64>(egui::Id::new("cut_a")))
+                    .unwrap_or(t_now);
+                if cut_drag.drag_started() {
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new("cut_a"), t_now));
+                }
+                let pair = (start.min(t_now), start.max(t_now));
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("cut_sel"), pair));
+            }
+        }
+        if let Some((a, b)) = ui.data(|d| d.get_temp::<(f64, f64)>(egui::Id::new("cut_sel"))) {
+            let x0 = xf(a);
+            let x1 = xf(b);
+            if (x1 - x0).abs() > 1.0 {
+                p.rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(x0, ax.top()),
+                        egui::pos2(x1, ax.bottom()),
+                    ),
+                    0.0,
+                    egui::Color32::from_rgba_unmultiplied(43, 179, 163, 45),
+                );
+            }
+        }
         let ym = |v: f64| -> f32 { ax.bottom() - ((v - m_lo) / (m_hi - m_lo)) as f32 * ax.height() };
         let yt = |v: f64| -> f32 {
             ax.bottom() - ((v - t_lo) / (t_hi - t_lo)) as f32 * ax.height()
@@ -2033,16 +3011,16 @@ impl App {
             [egui::pos2(ax.left(), ax.bottom()), egui::pos2(ax.right(), ax.bottom())],
             egui::Stroke::new(1.5, egui::Color32::from_rgb(71, 84, 103)),
         );
-        let time_step = nice_time_step(t_ax, 8);
+        let time_step = nice_time_step(t_view1 - t_view0, 8);
         let x_base = s.base_sec;
         let x_first = if time_step > 0.0 {
-            (x_base / time_step).ceil() * time_step - x_base
+            (((x_base + t_view0) / time_step).ceil() * time_step - x_base).max(t_view0)
         } else {
-            0.0
+            t_view0
         };
         let mut tt = x_first;
         let mut guard_x = 0;
-        while tt <= t_ax + 1e-9 && guard_x < 60 {
+        while tt <= t_view1 + 1e-9 && guard_x < 60 {
             guard_x += 1;
             let x = xf(tt);
             if x >= ax.left() - 0.5 && x <= ax.right() + 0.5 {
@@ -2055,13 +3033,37 @@ impl App {
         }
 
         // --- данные: температуры (разрыв по NaN и по пропуску времени > 90 с) ---
+        // режим отображения: «Масса» скрывает температуру, «Темп.» скрывает массу
+        let mode_mass = self.disp.get(2).copied().unwrap_or(false);
+        let mode_temp = self.disp.get(3).copied().unwrap_or(false);
+        let show_temp = !mode_mass;
+        let show_mass = !mode_temp;
+        let draw_lines = self.disp.get(8).copied().unwrap_or(true);
+        let show_markers = self.calc.get(2).copied().unwrap_or(false);
         let series: [(&[f64], egui::Color32, f32); 2] =
-            [(&s.sv, PLOT_SV, 2.0_f32), (&s.pv, PLOT_TEMP, 2.4_f32)];
-        for (vals, color, width) in series {
+            [(&sv_vals, PLOT_SV, 2.0_f32), (&pv_vals, PLOT_TEMP, 2.4_f32)];
+        for (vals, color, width) in if show_temp { series.to_vec() } else { Vec::new() } {
             for (a, b) in series_runs(&s.t, vals) {
                 let pts = run_points(&s.t, vals, a, b, xf, yt, 20000);
                 if pts.len() > 1 {
-                    p.add(egui::Shape::line(pts, egui::Stroke::new(width, color)));
+                    if draw_lines {
+                        pc.add(egui::Shape::line(pts, egui::Stroke::new(width, color)));
+                    } else {
+                        for pt in &pts {
+                            pc.circle_filled(*pt, 1.5, color);
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- профиль нагрева: сглаженная опорная кривая температуры ---
+        if self.calc.get(5).copied().unwrap_or(false) && show_temp {
+            let sm = smooth_values(&pv_vals, 11);
+            for (a, b) in series_runs(&s.t, &sm) {
+                let pts = run_points(&s.t, &sm, a, b, xf, yt, 20000);
+                if pts.len() > 1 {
+                    stroke_dashed(&pc, &pts, egui::Stroke::new(2.0, egui::Color32::from_rgb(37, 99, 235)), 7.0, 4.0);
                 }
             }
         }
@@ -2075,8 +3077,9 @@ impl App {
         let mut mass_far_pts = 0usize;
         let mut mass_nan_pts = 0usize;
         let mut mass_far_last = egui::pos2(0.0, 0.0);
-        for (a, b) in series_runs(&s.t, &s.mass) {
-            let pts = run_points(&s.t, &s.mass, a, b, xf, ym, 20000);
+        let mass_runs = if show_mass { series_runs(&s.t, &mass_vals) } else { Vec::new() };
+        for (a, b) in mass_runs {
+            let pts = run_points(&s.t, &mass_vals, a, b, xf, ym, 20000);
             mass_pts_total += pts.len();
             if let Some(last) = pts.last() {
                 mass_last = *last;
@@ -2094,8 +3097,45 @@ impl App {
                 }
             }
             if pts.len() > 1 {
-                mass_dashes_total +=
-                    stroke_dashed(p, &pts, egui::Stroke::new(2.4, PLOT_MASS), 6.0, 4.0);
+                if draw_lines {
+                    mass_dashes_total +=
+                        stroke_dashed(&pc, &pts, egui::Stroke::new(2.4, PLOT_MASS), 6.0, 4.0);
+                }
+                if show_markers || !draw_lines {
+                    for q in pts.iter().step_by(3) {
+                        pc.circle_filled(*q, 1.8, PLOT_MASS);
+                    }
+                }
+            }
+        }
+
+        // --- стадии: вертикальные линии в пиках DTG ---
+        if self.calc.get(7).copied().unwrap_or(false) && show_mass {
+            let d = dtg_values(&s.t, &s.mass);
+            let peak = d.iter().filter(|v| v.is_finite()).fold(0.0f64, |a, v| a.max(v.abs()));
+            if peak > 1e-9 {
+                let mut picked: Vec<usize> = Vec::new();
+                for (i, v) in d.iter().enumerate() {
+                    if !v.is_finite() || v.abs() < peak * 0.5 {
+                        continue;
+                    }
+                    if picked.last().map(|&j| i - j > 120).unwrap_or(true) {
+                        picked.push(i);
+                    }
+                    if picked.len() >= 5 {
+                        break;
+                    }
+                }
+                for (k, &i) in picked.iter().enumerate() {
+                    let x = xf(s.t[i]);
+                    if x >= ax.left() && x <= ax.right() {
+                        p.line_segment(
+                            [egui::pos2(x, ax.top()), egui::pos2(x, ax.bottom())],
+                            egui::Stroke::new(1.4, WARNING()),
+                        );
+                        label(ui, egui::pos2(x + 3.0, ax.top() + 4.0), &format!("С{}", k + 1), 11.0, WARNING(), egui::Align2::LEFT_TOP);
+                    }
+                }
             }
         }
 
@@ -2120,7 +3160,7 @@ impl App {
         );
 
         // --- легенда в углу графика ---
-        let last_m = s.mass.iter().rev().find(|v| v.is_finite()).copied().unwrap_or(0.0);
+        let last_m = mass_vals.iter().rev().find(|v| v.is_finite()).copied().unwrap_or(0.0);
         let last_p = s.pv.iter().rev().find(|v| v.is_finite()).copied().unwrap_or(0.0);
         let last_s = s.sv.iter().rev().find(|v| v.is_finite()).copied().unwrap_or(0.0);
         // ширина бокса считается по самой длинной строке, чтобы текст не вылетал
@@ -2195,7 +3235,7 @@ impl App {
             let b = lrect(
                 ui,
                 egui::pos2(0.0, 0.0),
-                "Масса (г)",
+                mass_axis,
                 14.5,
                 egui::Align2::LEFT_TOP,
             );
@@ -2208,7 +3248,7 @@ impl App {
         vtext(
             ui,
             egui::pos2(ax.left() - 92.0, ax.center().y - 32.0),
-            "Масса (г)",
+            mass_axis,
             14.5,
             MASS_C(),
         );
@@ -2283,11 +3323,15 @@ impl App {
             ticks_log.push_str(&format!("xrange {:.1}..{:.1}\n", 0.0, t_ax));
             ticks_log.push_str(&format!(
                 "runs mass {} pv {} sv {}\n",
-                series_runs(&s.t, &s.mass).len(),
+                series_runs(&s.t, &mass_vals).len(),
                 series_runs(&s.t, &s.pv).len(),
                 series_runs(&s.t, &s.sv).len()
             ));
             ticks_log.push_str(&format!("points {}\n", s.t.len()));
+            ticks_log.push_str(&format!(
+                "session {} records {} tend {:.1}\n",
+                s.name, s.records, s.t.last().copied().unwrap_or(0.0)
+            ));
             ticks_log.push_str(&format!(
                 "mlo {:.4} mhi {:.4} ym40 {:.1} ym45 {:.1}\n",
                 m_lo, m_hi, ym(40.0), ym(45.0)
@@ -2306,7 +3350,7 @@ impl App {
                 s.pv.iter().filter(|v| v.is_finite()).count(),
                 s.sv.iter().filter(|v| v.is_finite()).count()
             ));
-            for (a, b) in series_runs(&s.t, &s.mass) {
+            for (a, b) in series_runs(&s.t, &mass_vals) {
                 ticks_log.push_str(&format!(
                     "massrun {} {} t {:.1}..{:.1} mass {:.3}..{:.3}\n",
                     a, b, s.t[a], s.t[b - 1], s.mass[a], s.mass[b - 1]
@@ -2332,7 +3376,7 @@ impl App {
 
     // ============ вкладка «Таблица» ============
     fn table_tab(&mut self, ui: &mut egui::Ui, rect: egui::Rect, top: f32, bottom: f32) {
-        let p = ui.painter();
+        let p = ui.painter().clone();
         let left = rect.left() + 13.0;
         let right = rect.right() - 16.0;
         p.rect_filled(
@@ -2487,7 +3531,30 @@ impl App {
         let b_start = egui::Rect::from_min_size(egui::pos2(left + 1943.0, by), egui::vec2(130.0, bh));
         let b_step = egui::Rect::from_min_size(egui::pos2(left + 2083.0, by), egui::vec2(150.0, bh));
         let b_del = egui::Rect::from_min_size(egui::pos2(left + 2243.0, by), egui::vec2(243.0, bh));
-        let _ = button(ui, b_find, "tbl_find", "Найти", Style::Bordered, TEXT(), 13.0);
+        // поле поиска редактируемое
+        {
+            let mut q = self.tbl_query.clone();
+            let mut ed = egui::TextEdit::singleline(&mut q)
+                .font(egui::FontId::proportional(13.0 * fk()))
+                .text_color(TEXT())
+                .margin(egui::vec2(6.0, 4.0));
+            let r = fq.translate(egui::vec2(0.0, 2.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
+                ui.put(r, ed);
+            });
+            self.tbl_query = q;
+        }
+        if button(ui, b_find, "tbl_find", "Найти", Style::Bordered, TEXT(), 13.0) {
+            let n = self.tbl_query.trim().to_lowercase();
+            self.notice = Some((
+                if n.is_empty() {
+                    "Введите текст для поиска".to_string()
+                } else {
+                    format!("Поиск: «{}»", self.tbl_query.trim())
+                },
+                std::time::Instant::now(),
+            ));
+        }
         if button(
             ui,
             b_start,
@@ -2499,8 +3566,41 @@ impl App {
         ) {
             self.tbl_from_start = !self.tbl_from_start;
         }
-        let _ = button(ui, b_step, "tbl_step", "Шаг и фильтр", Style::Bordered, TEXT(), 13.0);
-        let _ = button(ui, b_del, "tbl_del", "Удалить не полные данные", Style::Bordered, TEXT(), 13.0);
+        if button(ui, b_step, "tbl_step", "Шаг и фильтр", Style::Bordered, TEXT(), 13.0) {
+            self.modal = Some("step");
+            self.modal_fresh = true;
+        }
+        if button(ui, b_del, "tbl_del", "Удалить не полные данные", Style::Bordered, TEXT(), 13.0) {
+            let mut removed = 0usize;
+            if let Some(s) = &self.sess {
+                removed = (0..s.t.len())
+                    .filter(|&i| {
+                        !s.mass.get(i).copied().unwrap_or(f64::NAN).is_finite()
+                            || !s.pv.get(i).copied().unwrap_or(f64::NAN).is_finite()
+                    })
+                    .count();
+            }
+            if removed == 0 {
+                self.notice = Some(("Неполных записей нет".to_string(), std::time::Instant::now()));
+            } else {
+                self.snapshot();
+                if let Some(s) = &mut self.sess {
+                    let keep: Vec<usize> = (0..s.t.len())
+                        .filter(|&i| {
+                            s.mass.get(i).copied().unwrap_or(f64::NAN).is_finite()
+                                && s.pv.get(i).copied().unwrap_or(f64::NAN).is_finite()
+                        })
+                        .collect();
+                    let pick = |v: &Vec<f64>| keep.iter().filter_map(|&i| v.get(i).copied()).collect::<Vec<f64>>();
+                    s.t = pick(&s.t);
+                    s.mass = pick(&s.mass);
+                    s.pv = pick(&s.pv);
+                    s.sv = pick(&s.sv);
+                    s.records = s.t.len();
+                }
+                self.notice = Some((format!("Удалено неполных записей: {removed}"), std::time::Instant::now()));
+            }
+        }
         // разделительная линия под строкой управления
         p.line_segment(
             [egui::pos2(left, top + 136.0), egui::pos2(right, top + 136.0)],
@@ -2680,8 +3780,54 @@ impl App {
     }
 
     // ============ выпадающие меню (стиль tk: светлое240,240,240) ============
+
+    /// Снимок данных для отката: вызывается перед изменением записей.
+    fn snapshot(&mut self) {
+        if let Some(s) = &self.sess {
+            self.undo.push(s.clone());
+            if self.undo.len() > 20 {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+        }
+    }
+
+    /// Команда весам: тара или ноль. Порт открывается на один сеанс.
+    fn scale_command(&mut self, tare: bool) -> String {
+        let port = self.port_scale.trim().to_string();
+        if port.is_empty() {
+            return "Весы: не задан порт. Откройте «Настройки» → «Устройства».".to_string();
+        }
+        let cfg = devices_rs::ScaleConfig { port: port.clone(), timeout: 1.0, ..Default::default() };
+        let mut r = devices_rs::ScaleReader::new(cfg, false);
+        if !r.connect() {
+            r.close();
+            return format!("Весы {port}: порт не открылся");
+        }
+        let ok = if tare { r.tare() } else { r.zero() };
+        r.close();
+        let what = if tare { "Тара" } else { "Ноль" };
+        if ok {
+            format!("{what}: команда отправлена на {port}")
+        } else {
+            format!("{what}: {port} не ответил")
+        }
+    }
+
     fn start_collection(&mut self) {
         if self.acq.is_some() {
+            return;
+        }
+        // без портов и без тестового режима запускать нечего: иначе на графике
+        // появятся «данные», которых нет у приборов
+        if !self.test_mode
+            && self.port_scale.trim().is_empty()
+            && self.port_furnace.trim().is_empty()
+        {
+            self.notice = Some((
+                "Не заданы порты. Откройте «Настройки» → «Устройства».".to_string(),
+                std::time::Instant::now(),
+            ));
             return;
         }
         let (tx, rx) = devices_rs::sample_channel();
@@ -2755,6 +3901,30 @@ impl App {
             sess.records += 1;
         }
         self.live_samples += got.len();
+    }
+
+    /// Загрузка сессии или таблицы данных с показом причины при ошибке.
+    fn load_session_file(&mut self, path: &str) {
+        match import_session_from(path) {
+            Some(s) => {
+                self.live_samples = 0;
+                // карточки показывают последнюю точку загруженной сессии
+                self.live_mass = s.mass.last().copied().filter(|v| v.is_finite());
+                self.live_pv = s.pv.last().copied().filter(|v| v.is_finite());
+                self.live_sv = s.sv.last().copied().filter(|v| v.is_finite());
+                self.sess = Some(s);
+            }
+            None => {
+                rfd::MessageDialog::new()
+                    .set_title("Импорт данных")
+                    .set_description(format!(
+                        "Не удалось прочитать файл:\n{}\n\nПоддерживаются сессии JSON, CSV и Excel.",
+                        path
+                    ))
+                    .set_level(rfd::MessageLevel::Error)
+                    .show();
+            }
+        }
     }
 
     fn draw_menus(&mut self, ui: &egui::Ui, rect: egui::Rect) {
@@ -2885,20 +4055,19 @@ impl App {
     fn on_menu_action(&mut self, label: &str) {
         if label.ends_with(".json") {
             let path = format!(r"D:\projects\labforge\sessions\{}", label);
-            if let Some(s) = load_session_from(&path) {
-                self.sess = Some(s);
-            }
+            self.load_session_file(&path);
             return;
         }
         match label {
             "Загрузить сессию" => {
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("JSON сессии", &["json"])
+                    .add_filter("Все поддерживаемые", &["json", "csv", "xlsx", "xls"])
+                    .add_filter("Сессия JSON", &["json"])
+                    .add_filter("Данные CSV", &["csv"])
+                    .add_filter("Данные Excel", &["xlsx", "xls"])
                     .pick_file()
                 {
-                    if let Some(s) = load_session_from(&path.to_string_lossy()) {
-                        self.sess = Some(s);
-                    }
+                    self.load_session_file(&path.to_string_lossy());
                 }
             }
             "Экспорт CSV" => {
@@ -2927,20 +4096,7 @@ impl App {
                         .add_filter("Excel", &["xlsx"])
                         .save_file()
                     {
-                        let mut wb = rust_xlsxwriter::Workbook::new();
-                        let ws = wb.add_worksheet();
-                        let _ = ws.write_string(0, 0, "Время, с");
-                        let _ = ws.write_string(0, 1, "Масса, г");
-                        let _ = ws.write_string(0, 2, "Камера PV, \u{00B0}C");
-                        let _ = ws.write_string(0, 3, "Термопара SV, \u{00B0}C");
-                        for i in 0..s.t.len() {
-                            let r = (i + 1) as u32;
-                            let _ = ws.write_number(r, 0, s.t[i]);
-                            let _ = ws.write_number(r, 1, s.mass[i]);
-                            let _ = ws.write_number(r, 2, s.pv[i]);
-                            let _ = ws.write_number(r, 3, s.sv[i]);
-                        }
-                        let _ = wb.save(&path);
+                        export_session_xlsx(s, &path.to_string_lossy());
                     }
                 }
             }
@@ -3070,6 +4226,11 @@ impl App {
             "settings" => (1843.0, 984.0),
             "scale" => (806.0, 611.0),
             "edit" => (520.0, 230.0),
+            "step" => (760.0, 420.0),
+            "cut" => (720.0, 400.0),
+            "dtg" => (960.0, 400.0),
+            "markers" => (960.0, 460.0),
+            "sync" => (860.0, 400.0),
             _ => (520.0, 200.0),
         }
     }
@@ -3082,7 +4243,227 @@ impl App {
             "settings" => "Настройки",
             "scale" => "Масштаб графика",
             "edit" => "Редактировать",
+            "step" => "Шаг и фильтр",
+            "cut" => "Вырезать данные",
+            "dtg" => "Настройки DTG",
+            "markers" => "Маркеры A и B",
+            "sync" => "Синхронизация курсоров",
             _ => "DataFusion RT",
+        }
+    }
+
+
+    /// Реальные действия из окна настроек: порты, автопоиск, проверка приборов.
+    #[allow(dead_code)]
+    fn run_settings_action(&mut self, act: &str) -> String {
+        match act {
+            "ports" => {
+                let ports = devices_rs::list_ports();
+                self.settings_ports = ports.clone();
+                if ports.is_empty() {
+                    "Порты не найдены: ни одного COM-устройства".to_string()
+                } else {
+                    let list = ports
+                        .iter()
+                        .map(|(n, d)| if d.is_empty() { n.clone() } else { format!("{n} ({d})") })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("Найдено {}: {list}", ports.len())
+                }
+            }
+            "scan" => {
+                let ports = devices_rs::list_ports();
+                self.settings_ports = ports.clone();
+                let mut found_scale = String::new();
+                let mut found_furnace = String::new();
+                for (name, _) in &ports {
+                    if found_scale.is_empty() {
+                        let cfg = devices_rs::ScaleConfig { port: name.clone(), timeout: 0.4, ..Default::default() };
+                        let mut r = devices_rs::ScaleReader::new(cfg, false);
+                        if r.connect() && r.read_mass().is_some() {
+                            found_scale = name.clone();
+                        }
+                        r.close();
+                    }
+                    if found_furnace.is_empty() {
+                        let cfg = devices_rs::FurnaceConfig { port: name.clone(), timeout: 0.4, ..Default::default() };
+                        let mut r = devices_rs::FurnaceReader::new(cfg, false);
+                        if r.connect() {
+                            let (pv, sv) = r.read_temperatures();
+                            if pv.is_some() || sv.is_some() {
+                                found_furnace = name.clone();
+                            }
+                        }
+                        r.close();
+                    }
+                }
+                if !found_scale.is_empty() {
+                    self.port_scale = found_scale.clone();
+                }
+                if !found_furnace.is_empty() {
+                    self.port_furnace = found_furnace.clone();
+                }
+                if found_scale.is_empty() && found_furnace.is_empty() {
+                    "Автопоиск: приборы не отвечают. Проверьте кабели и питание.".to_string()
+                } else {
+                    format!(
+                        "Автопоиск: весы = {}, печь = {}",
+                        if found_scale.is_empty() { "не найдены" } else { &found_scale },
+                        if found_furnace.is_empty() { "не найдена" } else { &found_furnace }
+                    )
+                }
+            }
+            "check_scale" => {
+                let port = self.port_scale.trim().to_string();
+                if port.is_empty() {
+                    return "Укажите порт весов".to_string();
+                }
+                let cfg = devices_rs::ScaleConfig { port: port.clone(), timeout: 1.0, ..Default::default() };
+                let mut r = devices_rs::ScaleReader::new(cfg, false);
+                let ok = r.connect();
+                if !ok {
+                    let err = r.last_error.clone();
+                    r.close();
+                    return format!("Весы: порт {port} не открылся. {err}");
+                }
+                let mut mass = None;
+                for _ in 0..20 {
+                    if let Some(m) = r.read_mass() {
+                        mass = Some(m);
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                r.close();
+                match mass {
+                    Some(m) => format!("Весы {port}: масса {m:.3} г"),
+                    None => format!("Весы {port}: порт открыт, но данные не пришли"),
+                }
+            }
+            "check_furnace" => {
+                let port = self.port_furnace.trim().to_string();
+                if port.is_empty() {
+                    return "Укажите порт печи".to_string();
+                }
+                let cfg = devices_rs::FurnaceConfig { port: port.clone(), timeout: 1.0, ..Default::default() };
+                let mut r = devices_rs::FurnaceReader::new(cfg, false);
+                if !r.connect() {
+                    r.close();
+                    return format!("Печь: порт {port} не открылся");
+                }
+                let (pv, sv) = r.read_temperatures();
+                r.close();
+                match (pv, sv) {
+                    (None, None) => format!("Печь {port}: порт открыт, ответа Modbus нет"),
+                    _ => format!(
+                        "Печь {port}: PV = {}, SV = {}",
+                        pv.map(|v| format!("{v:.1}")).unwrap_or_else(|| "--".into()),
+                        sv.map(|v| format!("{v:.1}")).unwrap_or_else(|| "--".into())
+                    ),
+                }
+            }
+            "open_adam" => {
+                // страница драйвера Adam Highland (кнопка во вкладке «Устройства»)
+                let url = "https://adamequipment.co.uk/support/software-downloads.html";
+                let spawned = std::process::Command::new("cmd")
+                    .args(["/c", "start", "", url])
+                    .spawn()
+                    .is_ok();
+                if spawned {
+                    "Открываю страницу драйвера Adam в браузере".to_string()
+                } else {
+                    format!("Не удалось открыть браузер: {url}")
+                }
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// Фоновое задание: весь I/O (порты, приборы, config.yaml) вне UI-потока.
+    fn spawn_job(&mut self, job: ui::settings::Job, ctx: &egui::Context) {
+        use ui::settings::Job;
+        let tx = self.io_tx.clone();
+        let ctx = ctx.clone();
+        let scale = self.port_scale.clone();
+        let furnace = self.port_furnace.clone();
+        let test_mode = self.test_mode;
+        let values = self.settings_values.clone();
+        self.settings_busy = true;
+        std::thread::spawn(move || {
+            match job {
+                Job::Ports => {
+                    let ports = devices_rs::list_ports();
+                    let msg = if ports.is_empty() {
+                        "Порты не найдены: ни одного COM-устройства".to_string()
+                    } else {
+                        let list = ports
+                            .iter()
+                            .map(|(n, d)| if d.is_empty() { n.clone() } else { format!("{n} ({d})") })
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        format!("Найдено {}: {list}", ports.len())
+                    };
+                    let _ = tx.send(IoMsg::Ports(ports, msg));
+                }
+                Job::Scan => {
+                    let ports = devices_rs::list_ports();
+                    let (s, f, msg) = ui::settings::scan_devices(&ports);
+                    let _ = tx.send(IoMsg::Scan { scale: s, furnace: f, msg, ports });
+                }
+                Job::CheckScale => {
+                    let m = ui::settings::check_scale(&scale);
+                    let _ = tx.send(IoMsg::Scale(m));
+                }
+                Job::CheckFurnace => {
+                    let m = ui::settings::check_furnace(&furnace);
+                    let _ = tx.send(IoMsg::Furnace(m));
+                }
+                Job::OpenAdam => {
+                    let m = ui::settings::open_adam();
+                    let _ = tx.send(IoMsg::External(m));
+                }
+                Job::Save => {
+                    let ok = ui::settings::save_values(&scale, &furnace, test_mode, &values);
+                    let _ = tx.send(IoMsg::Saved(ok));
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    /// Приём результатов фоновых заданий (без блокировок).
+    fn poll_io(&mut self) {
+        while let Ok(m) = self.io_rx.try_recv() {
+            match m {
+                IoMsg::Ports(p, msg) => {
+                    self.settings_ports = p;
+                    self.settings_msg = msg;
+                    self.settings_busy = false;
+                }
+                IoMsg::Scan { scale, furnace, msg, ports } => {
+                    self.settings_ports = ports;
+                    if !scale.is_empty() {
+                        self.port_scale = scale;
+                    }
+                    if !furnace.is_empty() {
+                        self.port_furnace = furnace;
+                    }
+                    self.settings_msg = msg;
+                    self.settings_busy = false;
+                }
+                IoMsg::Scale(msg) | IoMsg::Furnace(msg) | IoMsg::External(msg) => {
+                    self.settings_msg = msg;
+                    self.settings_busy = false;
+                }
+                IoMsg::Saved(ok) => {
+                    self.settings_msg = if ok {
+                        "Сохранено в config.yaml".to_string()
+                    } else {
+                        "Ошибка записи config.yaml".to_string()
+                    };
+                    self.settings_busy = false;
+                }
+            }
         }
     }
 
@@ -3102,20 +4483,247 @@ impl App {
                     tab: self.set_tab,
                     saved: false,
                     save_failed: false,
-                    scroll: std::env::var("FUSION_SETTINGS_SCROLL")
-                        .ok()
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(0.0),
+                    msg: std::mem::take(&mut self.settings_msg),
+                    ports: self.settings_ports.clone(),
+                    auto_detect: self.settings_auto_detect,
+                    autosave: self.settings_autosave,
+                    busy: self.settings_busy,
+                    values: self.settings_values.clone(),
+                    jobs: Vec::new(),
                 };
-                if ui::settings::draw(ui, panel, &mut s) {
+                if ui::settings::draw(ui, &mut s) {
                     self.modal = None;
                 }
+                let _ = panel;
                 self.port_scale = s.port_scale;
                 self.port_furnace = s.port_furnace;
                 self.test_mode = s.test_mode;
                 self.set_tab = s.tab;
+                self.settings_auto_detect = s.auto_detect;
+                self.settings_autosave = s.autosave;
+                self.settings_values = s.values;
+                self.settings_msg = s.msg;
+                let ctx = ui.ctx().clone();
+                for job in s.jobs.drain(..) {
+                    self.spawn_job(job, &ctx);
+                }
             }
             "scale" => self.scale_body(ui, panel),
+            "sync" => {
+                let x0 = panel.left() + 28.0;
+                let mut y = panel.top() + 24.0;
+                crate::ui::theme::label_wrap(ui, egui::pos2(x0, y), "Выберите точку начала синхронизации. Она станет маркером A.", 12.0, SUBTEXT(), panel.width() - 56.0);
+                y += 40.0;
+                let t_end = self.sess.as_ref().and_then(|s| s.t.last().copied()).unwrap_or(0.0);
+                let items: [(&str, &str, f64); 3] = [
+                    ("sync_first", "От первой точки", 0.0),
+                    ("sync_cur", "От текущей точки", t_end),
+                    ("sync_pick", "Точка с графика", self.mk_a),
+                ];
+                for (id, name, val) in items {
+                    let r = egui::Rect::from_min_size(egui::pos2(x0, y), egui::vec2(380.0, 38.0));
+                    if button(ui, r, id, name, Style::Bordered, TEXT(), 13.0) {
+                        self.mk_a = val;
+                        self.notice = Some((format!("Маркер A = {val:.0} с"), std::time::Instant::now()));
+                    }
+                    y += 46.0;
+                }
+                let by = panel.bottom() - 64.0;
+                let b1 = egui::Rect::from_min_size(egui::pos2(panel.left() + 28.0, by), egui::vec2(200.0, 40.0));
+                let b2 = egui::Rect::from_min_size(egui::pos2(panel.left() + 244.0, by), egui::vec2(160.0, 40.0));
+                if button(ui, b1, "sync_apply", "Применить", Style::Accent, DARK_ON(), 13.0) {
+                    self.notice = Some((format!("Синхронизация: A = {:.0} с", self.mk_a), std::time::Instant::now()));
+                    self.modal = None;
+                }
+                if button(ui, b2, "sync_close", "Закрыть", Style::Bordered, TEXT(), 13.0) {
+                    self.modal = None;
+                }
+            }
+            "markers" => {
+                let x0 = panel.left() + 28.0;
+                let mut y = panel.top() + 24.0;
+                for (label_txt, is_a) in [("Точка A, с", true), ("Точка B, с", false)] {
+                    label_bold(ui, egui::pos2(x0, y), label_txt, 14.0, TEXT(), egui::Align2::LEFT_TOP);
+                    let val = if is_a { self.mk_a } else { self.mk_b };
+                    let m = egui::Rect::from_min_size(egui::pos2(panel.left() + 420.0, y - 4.0), egui::vec2(44.0, 30.0));
+                    let pl = egui::Rect::from_min_size(egui::pos2(panel.left() + 536.0, y - 4.0), egui::vec2(44.0, 30.0));
+                    label(ui, egui::pos2(panel.left() + 500.0, y + 11.0), &format!("{val:.0}"), 14.0, TEXT(), egui::Align2::CENTER_CENTER);
+                    if button(ui, m, if is_a { "mk_am" } else { "mk_bm" }, "−", Style::Bordered, TEXT(), 14.0) {
+                        if is_a { self.mk_a = (self.mk_a - 60.0).max(0.0); } else { self.mk_b = (self.mk_b - 60.0).max(0.0); }
+                    }
+                    if button(ui, pl, if is_a { "mk_ap" } else { "mk_bp" }, "+", Style::Bordered, TEXT(), 14.0) {
+                        if is_a { self.mk_a += 60.0; } else { self.mk_b += 60.0; }
+                    }
+                    y += 52.0;
+                }
+                let b_sync = egui::Rect::from_min_size(egui::pos2(panel.left() + 340.0, y + 8.0), egui::vec2(220.0, 36.0));
+                if button(ui, b_sync, "mk_sync", "Синхронизация", Style::Bordered, TEXT(), 13.0) {
+                    self.modal = Some("sync");
+                    self.modal_fresh = true;
+                }
+                let b_full = egui::Rect::from_min_size(egui::pos2(panel.left() + 28.0, y + 8.0), egui::vec2(300.0, 36.0));
+                if button(ui, b_full, "mk_full", "Вся сессия", Style::Bordered, TEXT(), 13.0) {
+                    if let Some(s) = &self.sess {
+                        self.mk_a = 0.0;
+                        self.mk_b = s.t.last().copied().unwrap_or(0.0);
+                    }
+                }
+                if !self.mk_res.is_empty() {
+                    crate::ui::theme::label_wrap(ui, egui::pos2(x0, y + 60.0), &self.mk_res, 12.0, TEXT(), panel.width() - 56.0);
+                }
+                let by = panel.bottom() - 64.0;
+                let b1 = egui::Rect::from_min_size(egui::pos2(panel.left() + 28.0, by), egui::vec2(220.0, 40.0));
+                let b2 = egui::Rect::from_min_size(egui::pos2(panel.left() + 264.0, by), egui::vec2(160.0, 40.0));
+                if button(ui, b1, "mk_calc", "Рассчитать", Style::Accent, DARK_ON(), 13.0) {
+                    self.mk_res = match &self.sess {
+                        None => "Сессия не загружена".to_string(),
+                        Some(s) => {
+                            let (a, b) = (self.mk_a.min(self.mk_b), self.mk_a.max(self.mk_b));
+                            let ia = s.t.iter().position(|&t| t >= a).unwrap_or(0);
+                            let ib = s.t.iter().rposition(|&t| t <= b).unwrap_or(s.t.len().saturating_sub(1));
+                            let m1 = s.mass.get(ia).copied().unwrap_or(f64::NAN);
+                            let m2 = s.mass.get(ib).copied().unwrap_or(f64::NAN);
+                            let pv1 = s.pv.get(ia).copied().unwrap_or(f64::NAN);
+                            let pv2 = s.pv.get(ib).copied().unwrap_or(f64::NAN);
+                            let dt = s.t.get(ib).copied().unwrap_or(0.0) - s.t.get(ia).copied().unwrap_or(0.0);
+                            let pct = if m1.abs() > 1e-9 { (m2 - m1) / m1 * 100.0 } else { f64::NAN };
+                            format!(
+                                "A = {:.0} с, B = {:.0} с\nМасса: {m1:.3} → {m2:.3} г, Δ = {:.3} г ({pct:.2}%)\nТемпература PV: {pv1:.1} → {pv2:.1} °C\nВремя между точками: {dt:.0} с",
+                                a, b, m2 - m1
+                            )
+                        }
+                    };
+                }
+                if button(ui, b2, "mk_close", "Закрыть", Style::Bordered, TEXT(), 13.0) {
+                    self.modal = None;
+                }
+            }
+            "dtg" => {
+                let x0 = panel.left() + 28.0;
+                let mut y = panel.top() + 24.0;
+                label_bold(ui, egui::pos2(x0, y), "Окно сглаживания", 14.0, TEXT(), egui::Align2::LEFT_TOP);
+                let m1 = egui::Rect::from_min_size(egui::pos2(panel.left() + 420.0, y - 4.0), egui::vec2(44.0, 30.0));
+                let p1 = egui::Rect::from_min_size(egui::pos2(panel.left() + 536.0, y - 4.0), egui::vec2(44.0, 30.0));
+                label(ui, egui::pos2(panel.left() + 500.0, y + 11.0), &format!("{}", self.dtg_win), 14.0, TEXT(), egui::Align2::CENTER_CENTER);
+                if button(ui, m1, "dtg_wm", "−", Style::Bordered, TEXT(), 14.0) {
+                    self.dtg_win = self.dtg_win.saturating_sub(2).max(1);
+                }
+                if button(ui, p1, "dtg_wp", "+", Style::Bordered, TEXT(), 14.0) {
+                    self.dtg_win = (self.dtg_win + 2).min(51);
+                }
+                y += 52.0;
+                label_bold(ui, egui::pos2(x0, y), "Порог, г/мин", 14.0, TEXT(), egui::Align2::LEFT_TOP);
+                let m2 = egui::Rect::from_min_size(egui::pos2(panel.left() + 420.0, y - 4.0), egui::vec2(44.0, 30.0));
+                let p2 = egui::Rect::from_min_size(egui::pos2(panel.left() + 536.0, y - 4.0), egui::vec2(44.0, 30.0));
+                label(ui, egui::pos2(panel.left() + 500.0, y + 11.0), &format!("{:.2}", self.dtg_thr), 14.0, TEXT(), egui::Align2::CENTER_CENTER);
+                if button(ui, m2, "dtg_tm", "−", Style::Bordered, TEXT(), 14.0) {
+                    self.dtg_thr = (self.dtg_thr - 0.05).max(0.0);
+                }
+                if button(ui, p2, "dtg_tp", "+", Style::Bordered, TEXT(), 14.0) {
+                    self.dtg_thr = (self.dtg_thr + 0.05).min(2.0);
+                }
+                let by = panel.bottom() - 64.0;
+                let b1 = egui::Rect::from_min_size(egui::pos2(panel.left() + 28.0, by), egui::vec2(200.0, 40.0));
+                let b2 = egui::Rect::from_min_size(egui::pos2(panel.left() + 244.0, by), egui::vec2(160.0, 40.0));
+                if button(ui, b1, "dtg_apply", "Применить", Style::Accent, DARK_ON(), 13.0) {
+                    self.notice = Some((format!("DTG: окно {}, порог {:.2}", self.dtg_win, self.dtg_thr), std::time::Instant::now()));
+                    self.modal = None;
+                }
+                if button(ui, b2, "dtg_close", "Закрыть", Style::Bordered, TEXT(), 13.0) {
+                    self.modal = None;
+                }
+            }
+            "cut" => {
+                let x0 = panel.left() + 28.0;
+                let mut y = panel.top() + 24.0;
+                label_bold(ui, egui::pos2(x0, y), "Начало, с", 14.0, TEXT(), egui::Align2::LEFT_TOP);
+                let m1 = egui::Rect::from_min_size(egui::pos2(panel.left() + 220.0, y - 4.0), egui::vec2(44.0, 30.0));
+                let p1 = egui::Rect::from_min_size(egui::pos2(panel.left() + 336.0, y - 4.0), egui::vec2(44.0, 30.0));
+                label(ui, egui::pos2(panel.left() + 300.0, y + 11.0), &format!("{:.0}", self.cut_a), 14.0, TEXT(), egui::Align2::CENTER_CENTER);
+                if button(ui, m1, "cut_am", "−", Style::Bordered, TEXT(), 14.0) {
+                    self.cut_a = (self.cut_a - 60.0).max(0.0);
+                }
+                if button(ui, p1, "cut_ap", "+", Style::Bordered, TEXT(), 14.0) {
+                    self.cut_a += 60.0;
+                }
+                y += 52.0;
+                label_bold(ui, egui::pos2(x0, y), "Конец, с", 14.0, TEXT(), egui::Align2::LEFT_TOP);
+                let m2 = egui::Rect::from_min_size(egui::pos2(panel.left() + 220.0, y - 4.0), egui::vec2(44.0, 30.0));
+                let p2 = egui::Rect::from_min_size(egui::pos2(panel.left() + 336.0, y - 4.0), egui::vec2(44.0, 30.0));
+                label(ui, egui::pos2(panel.left() + 300.0, y + 11.0), &format!("{:.0}", self.cut_b), 14.0, TEXT(), egui::Align2::CENTER_CENTER);
+                if button(ui, m2, "cut_bm", "−", Style::Bordered, TEXT(), 14.0) {
+                    self.cut_b = (self.cut_b - 60.0).max(0.0);
+                }
+                if button(ui, p2, "cut_bp", "+", Style::Bordered, TEXT(), 14.0) {
+                    self.cut_b += 60.0;
+                }
+                // если есть выделение на графике — подставим его
+                if let Some((a, b)) = ui.data(|d| d.get_temp::<(f64, f64)>(egui::Id::new("cut_sel"))) {
+                    self.cut_a = a;
+                    self.cut_b = b;
+                }
+                crate::ui::theme::label_wrap(ui, egui::pos2(x0, y + 56.0), "Записи внутри диапазона будут удалены. Действие можно отменить кнопкой ↶.", 11.0, SUBTEXT(), panel.width() - 56.0);
+                let by = panel.bottom() - 64.0;
+                let b1 = egui::Rect::from_min_size(egui::pos2(panel.left() + 28.0, by), egui::vec2(220.0, 40.0));
+                let b2 = egui::Rect::from_min_size(egui::pos2(panel.left() + 264.0, by), egui::vec2(160.0, 40.0));
+                if button(ui, b1, "cut_apply", "Применить", Style::Accent, DARK_ON(), 13.0) {
+                    let (a, b) = (self.cut_a.min(self.cut_b), self.cut_a.max(self.cut_b));
+                    if b - a < 1.0 {
+                        self.notice = Some(("Диапазон слишком узкий".to_string(), std::time::Instant::now()));
+                    } else {
+                        self.snapshot();
+                        let before = self.sess.as_ref().map(|s| s.records).unwrap_or(0);
+                        self.remove_range(a, b);
+                        let after = self.sess.as_ref().map(|s| s.records).unwrap_or(0);
+                        self.notice = Some((format!("Вырезано: {a:.0}…{b:.0} с, удалено {}", before.saturating_sub(after)), std::time::Instant::now()));
+                        self.modal = None;
+                    }
+                }
+                if button(ui, b2, "cut_close", "Закрыть", Style::Bordered, TEXT(), 13.0) {
+                    self.modal = None;
+                }
+            }
+            "step" => {
+                let x0 = panel.left() + 28.0;
+                let mut y = panel.top() + 24.0;
+                label_bold(ui, egui::pos2(x0, y), "Шаг отображения, с", 14.0, TEXT(), egui::Align2::LEFT_TOP);
+                let bm = egui::Rect::from_min_size(egui::pos2(panel.left() + 260.0, y - 4.0), egui::vec2(44.0, 30.0));
+                let bp = egui::Rect::from_min_size(egui::pos2(panel.left() + 376.0, y - 4.0), egui::vec2(44.0, 30.0));
+                label(ui, egui::pos2(panel.left() + 340.0, y + 11.0), &format!("{:.1}", self.step_sec), 14.0, TEXT(), egui::Align2::CENTER_CENTER);
+                if button(ui, bm, "step_m", "−", Style::Bordered, TEXT(), 14.0) {
+                    self.step_sec = (self.step_sec - 0.5).max(0.5);
+                }
+                if button(ui, bp, "step_p", "+", Style::Bordered, TEXT(), 14.0) {
+                    self.step_sec = (self.step_sec + 0.5).min(60.0);
+                }
+                y += 52.0;
+                label_bold(ui, egui::pos2(x0, y), "Фильтр, точек", 14.0, TEXT(), egui::Align2::LEFT_TOP);
+                let fm = egui::Rect::from_min_size(egui::pos2(panel.left() + 260.0, y - 4.0), egui::vec2(44.0, 30.0));
+                let fp = egui::Rect::from_min_size(egui::pos2(panel.left() + 376.0, y - 4.0), egui::vec2(44.0, 30.0));
+                label(ui, egui::pos2(panel.left() + 340.0, y + 11.0), &format!("{}", self.filter_win), 14.0, TEXT(), egui::Align2::CENTER_CENTER);
+                if button(ui, fm, "filt_m", "−", Style::Bordered, TEXT(), 14.0) {
+                    self.filter_win = self.filter_win.saturating_sub(2).max(1);
+                }
+                if button(ui, fp, "filt_p", "+", Style::Bordered, TEXT(), 14.0) {
+                    self.filter_win = (self.filter_win + 2).min(51);
+                }
+                let by = panel.bottom() - 64.0;
+                let b1 = egui::Rect::from_min_size(egui::pos2(panel.left() + 28.0, by), egui::vec2(200.0, 40.0));
+                let b2 = egui::Rect::from_min_size(egui::pos2(panel.left() + 244.0, by), egui::vec2(160.0, 40.0));
+                if button(ui, b1, "step_apply", "Применить", Style::Accent, DARK_ON(), 13.0) {
+                    if self.filter_win > 1 {
+                        self.snapshot();
+                        if let Some(s) = &mut self.sess {
+                            s.mass = smooth_values(&s.mass, self.filter_win);
+                        }
+                    }
+                    self.notice = Some((format!("Шаг {:.1} с, фильтр {} точек", self.step_sec, self.filter_win), std::time::Instant::now()));
+                    self.modal = None;
+                }
+                if button(ui, b2, "step_close", "Закрыть", Style::Bordered, TEXT(), 13.0) {
+                    self.modal = None;
+                }
+            }
             "help" => {
                 label_bold(ui, egui::pos2(panel.left() + 23.0, panel.top() + 20.0), "Инструкция", 15.0, TEXT(), egui::Align2::LEFT_TOP);
                 let mut t = self.help_tab;
@@ -3141,18 +4749,40 @@ impl App {
     fn draw_modal(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         let Some(kind) = self.modal else { return };
         if true {
-            let (w, h) = Self::modal_size(kind);
+            let (w0, h0) = Self::modal_size(kind);
+            // масштаб родительского окна: модалка не должна быть больше экрана
+            let ppp = ui.ctx().pixels_per_point().max(0.1);
+            let phys = ui
+                .ctx()
+                .input(|i| i.viewport().inner_rect)
+                .map(|r| r.size() * ppp)
+                .unwrap_or(egui::vec2(2560.0, 1334.0));
+            // размер в точках окна: физический = точки * ppp (ppp окна равен родительскому)
+            let w = w0.min(phys.x / ppp * 0.98).max(320.0);
+            let h = h0.min(phys.y / ppp * 0.94).max(240.0);
+            let mon = ui
+                .ctx()
+                .input(|i| i.viewport().monitor_size)
+                .unwrap_or(egui::vec2(2560.0, 1440.0));
+            let pos = egui::pos2(mon.x * 0.5, mon.y * 0.5) - egui::vec2(w, h) * 0.5;
+            let resizable = kind == "settings";
+            let min_h = if resizable { 480.0 } else { h };
             let builder = egui::ViewportBuilder::default()
                 .with_title(Self::modal_title(kind))
                 .with_inner_size([w, h])
-                .with_min_inner_size([w, h])
-                .with_resizable(false);
+                .with_min_inner_size([w.min(640.0), min_h])
+                .with_position(pos)
+                .with_resizable(resizable);
             let vctx = ui.ctx().clone();
             let vid = egui::ViewportId::from_hash_of(format!("win_{}", kind));
             let mut want_close = false;
             vctx.show_viewport_immediate(vid, builder, |wctx, _class| {
                 if wctx.input(|i| i.viewport().close_requested()) {
                     want_close = true;
+                }
+                // та же плотность, что у главного окна: содержимое 1843x984 влезает
+                if (wctx.pixels_per_point() - ppp).abs() > 0.02 {
+                    wctx.set_pixels_per_point(ppp);
                 }
                 let frame = egui::Frame::NONE.fill(CARD());
                 egui::CentralPanel::default().frame(frame).show(wctx, |ui| {
@@ -4275,7 +5905,25 @@ impl App {
             egui::pos2(right - 79.0, top + 24.0),
             egui::vec2(64.0, 35.0),
         );
-        let _ = button(ui, menu_r, "rep_menu", "☰", Style::Bordered, TEXT(), 13.0);
+        if button(ui, menu_r, "rep_menu", "☰", if self.rep_opts { Style::Accent } else { Style::Bordered }, if self.rep_opts { DARK_ON() } else { TEXT() }, 13.0) {
+            self.rep_opts = !self.rep_opts;
+        }
+        if self.rep_opts {
+            let w = 520.0;
+            let pr = egui::Rect::from_min_size(egui::pos2(menu_r.right() - w, menu_r.bottom() + 6.0), egui::vec2(w, 150.0));
+            ui.painter().rect_filled(pr, 4.0, CARD());
+            ui.painter().rect_stroke(pr, 4.0, egui::Stroke::new(1.0, BORDER()), egui::StrokeKind::Inside);
+            let items = [
+                ("Показывать формулы", self.rep_formulas),
+                ("Округлять до 2 знаков", true),
+            ];
+            for (i, (name, on)) in items.iter().enumerate() {
+                let r = egui::Rect::from_min_size(egui::pos2(pr.left() + 12.0, pr.top() + 12.0 + i as f32 * 40.0), egui::vec2(w - 24.0, 32.0));
+                if button(ui, r, &format!("rep_opt{i}"), &format!("{} {name}", if *on { "☑" } else { "☐" }), Style::Edge, TEXT(), 12.5) && i == 0 {
+                    self.rep_formulas = !self.rep_formulas;
+                }
+            }
+        }
         // подвкладки
         for (i, name) in ["Расчёты", "Кинетика", "Данные печи", "Данные весов"]
             .iter()
@@ -4310,7 +5958,7 @@ impl App {
         }
         // кнопки внизу: orig x32..1253 (w1221), x1272..2462 (w1190), y947..992 (h45)
         let by = bottom - 66.0;
-        let _ = button(
+        if button(
             ui,
             egui::Rect::from_min_size(egui::pos2(left + 19.0, by), egui::vec2(1221.0, 45.0)),
             "rep_upd",
@@ -4318,8 +5966,11 @@ impl App {
             Style::Bordered,
             TEXT(),
             14.0,
-        );
-        let _ = button(
+        ) {
+            let n = self.sess.as_ref().map(|s| s.records).unwrap_or(0);
+            self.notice = Some((format!("Отчёт обновлён: {n} записей"), std::time::Instant::now()));
+        }
+        if button(
             ui,
             egui::Rect::from_min_size(egui::pos2(left + 1259.0, by), egui::vec2(1190.0, 45.0)),
             "rep_txt",
@@ -4327,7 +5978,44 @@ impl App {
             Style::Bordered,
             TEXT(),
             14.0,
-        );
+        ) {
+            if let Some(path) = rfd::FileDialog::new()
+                .set_file_name("otchet.txt")
+                .add_filter("Текст", &["txt"])
+                .save_file()
+            {
+                let body = self.report_text();
+                let msg = match std::fs::write(&path, body) {
+                    Ok(_) => format!("Отчёт сохранён: {}", path.display()),
+                    Err(e) => format!("Ошибка записи: {e}"),
+                };
+                self.notice = Some((msg, std::time::Instant::now()));
+            }
+        }
+    }
+
+    /// Текст отчёта для сохранения в TXT.
+    fn report_text(&self) -> String {
+        let mut out = String::from("DataFusion RT — отчёт измерений\n\n");
+        match &self.sess {
+            None => out.push_str("Сессия не загружена\n"),
+            Some(s) => {
+                let first = s.mass.first().copied().unwrap_or(f64::NAN);
+                let last = s.mass.last().copied().unwrap_or(f64::NAN);
+                let pv = s.pv.last().copied().unwrap_or(f64::NAN);
+                let sv = s.sv.last().copied().unwrap_or(f64::NAN);
+                out.push_str(&format!("Записей: {}\n", s.records));
+                out.push_str(&format!("Длительность, с: {:.1}\n", s.t.last().copied().unwrap_or(0.0)));
+                out.push_str(&format!("Масса начальная, г: {first:.3}\n"));
+                out.push_str(&format!("Масса конечная, г: {last:.3}\n"));
+                if first.is_finite() && first.abs() > 1e-9 {
+                    out.push_str(&format!("Потеря массы, %: {:.2}\n", (last - first) / first * 100.0));
+                }
+                out.push_str(&format!("Камера PV, °C: {pv:.1}\n"));
+                out.push_str(&format!("Термопара SV, °C: {sv:.1}\n"));
+            }
+        }
+        out
     }
 
     // общий рендер раздела: заголовок + подзаголовок + сетка блоков2 колонки
@@ -4587,15 +6275,92 @@ fn main() -> Result<(), eframe::Error> {
         }
         log_click(&s);
     }));
+    // отладка/принудительный программный рендер
+    if std::env::var("DFRT_FORCE_MESA").is_ok() && std::env::var("DFRT_GL_RETRY").is_err() {
+        #[cfg(windows)]
+        splash::show();
+        let ok = relaunch_software_gl();
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        #[cfg(windows)]
+        splash::close();
+        if ok {
+            return Ok(());
+        }
+    }
+    // Windows 7: сразу на программный рендер, без показа белого окна
+    #[cfg(windows)]
+    {
+        if std::env::var("DFRT_GL_RETRY").is_err()
+            && std::env::var("DFRT_NATIVE_GL").is_err()
+            && is_win7()
+        {
+            log_click("win7 -> software renderer before window");
+            splash::show();
+            let ok = relaunch_software_gl();
+            // окно не должно мигать: держим его видимым хотя бы 0.7 с
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            splash::close();
+            if ok {
+                return Ok(());
+            }
+        }
+    }
+    log_click(&format!(
+        "start {} {} {}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::ARCH,
+        std::env::consts::OS
+    ));
+    // FUSION_WIN_SIZE=1200x800 — окно фиксированного размера (тест малых экранов)
+    let mut vp = egui::ViewportBuilder::default()
+        .with_inner_size([2560.0, 1334.0])
+        .with_title("DataFusion RT");
+    vp = match std::env::var("FUSION_WIN_SIZE") {
+        Ok(s) => {
+            let mut it = s.split('x');
+            let w: f32 = it.next().and_then(|v| v.parse().ok()).unwrap_or(1200.0);
+            let h: f32 = it.next().and_then(|v| v.parse().ok()).unwrap_or(800.0);
+            vp.with_inner_size([w, h])
+        }
+        Err(_) => vp.with_maximized(true),
+    };
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([2560.0, 1334.0])
-            .with_maximized(true)
-            .with_title("DataFusion RT"),
+        viewport: vp,
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "DataFusion RT",
         options,
         Box::new(|cc| Ok(Box::new(App::new(cc)))),
-    )
+    );
+    if let Err(err) = &result {
+        log_click(&format!("eframe error: {err}"));
+        // нет OpenGL 2.0+ (Windows 7 без драйвера): работаем на программном Mesa
+        let retry = std::env::var("DFRT_GL_RETRY").is_ok();
+        if !retry && err.to_string().to_lowercase().contains("opengl") {
+            log_click("opengl missing -> software renderer");
+            if relaunch_software_gl() {
+                return Ok(());
+            }
+        }
+        #[cfg(windows)]
+        {
+            unsafe extern "system" {
+                fn MessageBoxW(hwnd: *mut core::ffi::c_void, text: *const u16, caption: *const u16, kind: u32) -> i32;
+            }
+            let text: Vec<u16> = format!(
+                "Не удалось создать окно программы.\n\nПричина: {err}\n\nПодробности в %TEMP%\\dfrt.log"
+            )
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+            let caption: Vec<u16> = "DataFusion RT".encode_utf16().chain(std::iter::once(0)).collect();
+            unsafe {
+                MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), 0x10);
+            }
+        }
+    } else {
+        log_click("exit ok");
+    }
+    result
 }

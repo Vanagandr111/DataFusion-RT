@@ -1,0 +1,15 @@
+[package]
+name = "win7static"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "win7static"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
