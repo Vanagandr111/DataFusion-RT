@@ -539,10 +539,10 @@ fn row_widget(ui: &mut Ui, r: &Row, c3: (f32, f32, f32), st: &mut SettingsState)
 }
 
 fn section_block(ui: &mut Ui, title: &str, rows: &[Row], note_bottom: &str, st: &mut SettingsState) {
+    ui.label(RichText::new(title).size(fs(17.0)).strong());
+    ui.add_space(4.0);
     frame_section().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new(title).size(fs(17.0)).strong());
-        ui.add_space(10.0);
         let c3 = cols3(ui.available_width());
         for r in rows {
             row_widget(ui, r, c3, st);
@@ -554,7 +554,7 @@ fn section_block(ui: &mut Ui, title: &str, rows: &[Row], note_bottom: &str, st: 
             );
         }
     });
-    ui.add_space(10.0);
+    ui.add_space(12.0);
 }
 
 fn port_combo(
@@ -644,10 +644,10 @@ fn port_row(
 
 fn devices_tab(ui: &mut Ui, st: &mut SettingsState) {
     // Одна сплошная карточка, как в оригинале: без дробления на подсекции.
+    ui.label(RichText::new("Устройства").size(fs(17.0)).strong());
+    ui.add_space(4.0);
     frame_section().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new("Устройства").size(fs(17.0)).strong());
-        ui.add_space(10.0);
         let c3 = cols3(ui.available_width());
 
         if port_row(
@@ -769,7 +769,7 @@ fn devices_tab(ui: &mut Ui, st: &mut SettingsState) {
             ui.add(egui::Label::new(rich).wrap());
         }
     });
-    ui.add_space(10.0);
+    ui.add_space(12.0);
 }
 
 static PPP_BASE_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -801,39 +801,46 @@ fn set_ui_factor(ui: &Ui, f: f32) {
 
 /// Блок «Размер шрифта»: кнопки меняют реальный масштаб интерфейса программы.
 fn font_scale_block(ui: &mut Ui) {
+    ui.label(RichText::new("Размер шрифта").size(fs(17.0)).strong());
+    ui.add_space(4.0);
     frame_section().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new("Размер шрифта").size(fs(17.0)).strong());
-        ui.add_space(10.0);
         let (label_w, ctrl_w, hint_w) = cols3(ui.available_width());
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             cell_label(ui, "Масштаб интерфейса", label_w, 36.0, 15.0, text());
-            ui.allocate_ui_with_layout(
-                vec2(ctrl_w, 36.0),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if pointing(ui.add_sized([46.0, 34.0], soft_button("-"))).clicked() {
-                        set_ui_factor(ui, ui_factor() * 0.9);
-                    }
-                    if pointing(ui.add_sized([46.0, 34.0], soft_button("+"))).clicked() {
-                        set_ui_factor(ui, ui_factor() * 1.1);
-                    }
-                    let bw = btn_text_w(ui, "Сброс", 15.0) + 34.0;
-                    if pointing(ui.add_sized([bw, 34.0], btn_text("Сброс"))).clicked() {
-                        set_ui_factor(ui, 1.0);
-                    }
-                },
+            let (r1, _) = ui.allocate_exact_size(vec2(56.0, 36.0), egui::Sense::hover());
+            if pointing(ui.put(r1, soft_button("-"))).clicked() {
+                set_ui_factor(ui, ui_factor() * 0.9);
+            }
+            let rest = ctrl_w + hint_w - 10.0;
+            let (r2, _) = ui.allocate_exact_size(vec2(rest, 36.0), egui::Sense::hover());
+            let plus = egui::Rect::from_min_size(r2.left_top(), vec2(56.0, 36.0));
+            if pointing(ui.put(plus, soft_button("+"))).clicked() {
+                set_ui_factor(ui, ui_factor() * 1.1);
+            }
+            let reset_w = 170.0_f32.min(rest - 66.0).max(90.0);
+            let reset = egui::Rect::from_min_size(
+                egui::pos2(r2.right() - reset_w, r2.top()),
+                vec2(reset_w, 36.0),
             );
-            hint_cell(
-                ui,
-                "Этот блок дублирует управление размером шрифта из главного окна. Изменение применяется ко всей программе.",
-                hint_w,
-            );
+            if pointing(ui.put(reset, soft_button("Сброс"))).clicked() {
+                set_ui_factor(ui, 1.0);
+            }
         });
+        ui.add_space(8.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(
+                    "Этот блок дублирует управление размером шрифта из главного окна. Изменение применяется ко всей программе.",
+                )
+                .size(fs(13.5))
+                .color(subtext()),
+            )
+            .wrap(),
+        );
     });
-    ui.add_space(10.0);
+    ui.add_space(12.0);
 }
 
 fn btn_text_w(ui: &Ui, s: &str, size: f32) -> f32 {
@@ -935,7 +942,7 @@ pub fn draw(ui: &mut Ui, st: &mut SettingsState) -> bool {
             }
         }
         if st.autosave {
-            let (rect, _) = cols[2].allocate_exact_size(vec2(cols[2].available_width(), 32.0), egui::Sense::hover());
+            let (rect, _) = cols[2].allocate_exact_size(vec2(cols[2].available_width(), 38.0), egui::Sense::hover());
             cols[2].painter().rect_filled(rect, 3.0, accent());
             cols[2].painter().text(
                 rect.left_center() + vec2(10.0, 0.0),
@@ -966,42 +973,43 @@ pub fn draw(ui: &mut Ui, st: &mut SettingsState) -> bool {
         .iter()
         .map(|t| (btn_text_w(ui, t, 15.0) + 46.0).max(120.0))
         .collect();
-    let strip = ui
-        .scope(|ui| {
-            {
-                ui.style_mut().spacing.button_padding = egui::vec2(12.0, 2.0);
-                ui.style_mut().spacing.interact_size.y = 0.0;
-                let v = &mut ui.style_mut().visuals.widgets;
-                v.inactive.weak_bg_fill = card();
-                v.hovered.weak_bg_fill = hover_fill();
-                v.active.weak_bg_fill = press_fill();
+    let (band_rect, _) = ui.allocate_exact_size(vec2(strip_w, tab_h), egui::Sense::hover());
+    ui.painter().rect_filled(band_rect, 0.0, card());
+    {
+        let mut strip_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(band_rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        strip_ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        strip_ui.style_mut().spacing.button_padding = egui::vec2(12.0, 2.0);
+        strip_ui.style_mut().spacing.interact_size.y = 0.0;
+        {
+            let v = &mut strip_ui.style_mut().visuals.widgets;
+            v.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+            v.hovered.weak_bg_fill = hover_fill();
+            v.active.weak_bg_fill = press_fill();
+        }
+        for (i, name) in TABS.iter().enumerate() {
+            let on = st.tab == i;
+            let mut btn = Button::new(
+                RichText::new(*name)
+                    .size(fs(15.0))
+                    .color(if on { dark_on() } else { text() }),
+            )
+            .stroke(egui::Stroke::NONE)
+            .corner_radius(egui::CornerRadius::ZERO);
+            if on {
+                btn = btn.fill(accent());
             }
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                for (i, name) in TABS.iter().enumerate() {
-                    let on = st.tab == i;
-                    let mut btn = Button::new(
-                        RichText::new(*name)
-                            .size(fs(15.0))
-                            .color(if on { dark_on() } else { text() }),
-                    )
-                    .stroke(egui::Stroke::NONE)
-                    .corner_radius(egui::CornerRadius::ZERO);
-                    if on {
-                        btn = btn.fill(accent());
-                    }
-                    if pointing(ui.add_sized([tab_w[i], tab_h], btn)).clicked() {
-                        st.tab = i;
-                    }
-                }
-            });
-        })
-        .response;
-    let _ = strip_w;
+            if pointing(strip_ui.add_sized([tab_w[i], tab_h], btn)).clicked() {
+                st.tab = i;
+            }
+        }
+    }
 
-    // ---------- тело вкладки: рамка начинается ровно от низа ленты ----------
     let body = egui::Rect::from_min_max(
-        egui::pos2(ui.max_rect().left(), strip.rect.bottom() - 1.0),
+        egui::pos2(ui.max_rect().left(), band_rect.bottom() - 1.0),
         egui::pos2(ui.max_rect().right(), ui.max_rect().bottom()),
     );
     ui.painter().rect_filled(body, 0.0, app_bg());

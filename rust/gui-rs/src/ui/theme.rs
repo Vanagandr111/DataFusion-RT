@@ -382,13 +382,13 @@ pub fn install_widget_style(ctx: &egui::Context) {
     w.hovered.bg_fill = hover_fill();
     w.hovered.weak_bg_fill = hover_fill();
     w.hovered.bg_stroke = egui::Stroke::new(1.0, accent());
-    w.hovered.corner_radius = egui::CornerRadius::same(1);
+    w.hovered.corner_radius = egui::CornerRadius::ZERO;
     w.hovered.fg_stroke = egui::Stroke::new(1.5, text());
 
     w.active.bg_fill = press_fill();
     w.active.weak_bg_fill = press_fill();
     w.active.bg_stroke = egui::Stroke::new(1.0, accent());
-    w.active.corner_radius = egui::CornerRadius::same(1);
+    w.active.corner_radius = egui::CornerRadius::ZERO;
     w.active.fg_stroke = egui::Stroke::new(1.5, text());
 
     style.visuals.selection.bg_fill = accent();
@@ -431,8 +431,7 @@ pub fn frame_section() -> egui::Frame {
 pub fn frame_banner() -> egui::Frame {
     egui::Frame::NONE
         .fill(header_bg())
-        .stroke(egui::Stroke::new(1.0, widget_line()))
-        .corner_radius(egui::CornerRadius::same(1))
+        .corner_radius(egui::CornerRadius::ZERO)
         .inner_margin(egui::Margin::symmetric(14, 10))
 }
 
@@ -441,7 +440,7 @@ pub fn soft_button(text_label: impl Into<String>) -> egui::Button<'static> {
     egui::Button::new(egui::RichText::new(text_label.into()).size(tf(15.0)))
         .fill(soft_fill())
         .stroke(egui::Stroke::new(1.0, widget_line()))
-        .corner_radius(egui::CornerRadius::same(1))
+        .corner_radius(egui::CornerRadius::ZERO)
 }
 
 /// Кнопка SettingsAccent как живой виджет.
