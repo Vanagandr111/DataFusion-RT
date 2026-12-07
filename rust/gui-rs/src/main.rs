@@ -1488,10 +1488,10 @@ impl App {
         }
         cc.egui_ctx.set_pixels_per_point(zoom);
         // шрифт не должен мельчать вместе с геометрией: компенсируем масштаб полностью
-        let mut text_comp = (1.0 / zoom.max(0.4)).clamp(1.0, 2.0);
+        let mut text_comp = (1.0 / zoom.max(0.4)).clamp(1.0, 1.6);
         if let Ok(v) = std::env::var("FUSION_TEXT_K") {
             if let Ok(k) = v.parse::<f32>() {
-                text_comp = k.clamp(1.0, 2.2);
+                text_comp = k.clamp(1.0, 1.8);
             }
         }
         let font_k = native_ppp * text_comp;

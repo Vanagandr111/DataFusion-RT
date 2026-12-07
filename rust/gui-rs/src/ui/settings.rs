@@ -461,13 +461,13 @@ fn row_widget(ui: &mut Ui, r: &Row, c3: (f32, f32, f32), st: &mut SettingsState)
     let mut changed = false;
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
-        cell_label(ui, r.label, label_w, 34.0, 15.0, text());
+        cell_label(ui, r.label, label_w, 34.0 * text_k(), 15.0, text());
         if r.check {
             let mut on = val == "true";
-            let (crect, _) = ui.allocate_exact_size(vec2(ctrl_w, 34.0), egui::Sense::hover());
+            let (crect, _) = ui.allocate_exact_size(vec2(ctrl_w, 34.0 * text_k()), egui::Sense::hover());
             let box_rect = egui::Rect::from_min_size(
-                crect.left_top() + vec2(0.0, 6.0),
-                vec2(22.0, 22.0),
+                crect.left_top() + vec2(0.0, 6.0 * text_k()),
+                vec2(22.0 * text_k(), 22.0 * text_k()),
             );
             let resp = ui.scope(|ui| {
                 let v = &mut ui.style_mut().visuals.widgets;
@@ -484,13 +484,13 @@ fn row_widget(ui: &mut Ui, r: &Row, c3: (f32, f32, f32), st: &mut SettingsState)
         } else if r.combo {
             let cur = val.clone();
             let cell = ui.allocate_ui_with_layout(
-                vec2(ctrl_w, 34.0),
+                vec2(ctrl_w, 34.0 * text_k()),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    ui.set_min_size(vec2(ctrl_w, 34.0));
+                    ui.set_min_size(vec2(ctrl_w, 34.0 * text_k()));
                     ComboBox::from_id_salt(("set_combo", r.key))
                 .width(ctrl_w - 12.0)
-                .height(30.0)
+                .height(30.0 * text_k())
                 .selected_text(RichText::new(cur.clone()).size(fs(15.0)))
                 .show_ui(ui, |ui| {
                     for opt in r.values {
@@ -511,12 +511,12 @@ fn row_widget(ui: &mut Ui, r: &Row, c3: (f32, f32, f32), st: &mut SettingsState)
             pointing(cell);
         } else {
             let resp = ui.allocate_ui_with_layout(
-                vec2(ctrl_w, 34.0),
+                vec2(ctrl_w, 34.0 * text_k()),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    ui.set_min_size(vec2(ctrl_w, 34.0));
+                    ui.set_min_size(vec2(ctrl_w, 34.0 * text_k()));
                     ui.add_sized(
-                        vec2(ctrl_w - 4.0, 32.0),
+                        vec2(ctrl_w - 4.0, 32.0 * text_k()),
                         TextEdit::singleline(&mut val)
                             .font(egui::FontId::proportional(fs(15.0)))
                             .margin(egui::Margin::symmetric(9, 6)),
@@ -532,7 +532,7 @@ fn row_widget(ui: &mut Ui, r: &Row, c3: (f32, f32, f32), st: &mut SettingsState)
             hint_cell(ui, r.hint, hint_w);
         }
     });
-    ui.add_space(20.0);
+    ui.add_space(20.0 * text_k());
     if changed {
         mutate(st, r.key, val);
     }
@@ -540,7 +540,7 @@ fn row_widget(ui: &mut Ui, r: &Row, c3: (f32, f32, f32), st: &mut SettingsState)
 
 fn section_block(ui: &mut Ui, title: &str, rows: &[Row], note_bottom: &str, st: &mut SettingsState) {
     ui.label(RichText::new(title).size(fs(17.0)).strong());
-    ui.add_space(4.0);
+    ui.add_space(4.0 * text_k());
     frame_section().show(ui, |ui| {
         ui.set_width(ui.available_width());
         let c3 = cols3(ui.available_width());
@@ -554,7 +554,7 @@ fn section_block(ui: &mut Ui, title: &str, rows: &[Row], note_bottom: &str, st: 
             );
         }
     });
-    ui.add_space(12.0);
+    ui.add_space(12.0 * text_k());
 }
 
 fn port_combo(
@@ -582,7 +582,7 @@ fn port_combo(
     };
     let combo_resp = ComboBox::from_id_salt(("port_combo", id))
         .width(ctrl_w - 8.0)
-        .height(30.0)
+        .height(30.0 * text_k())
         .selected_text(RichText::new(current).size(fs(15.0)))
         .show_ui(ui, |ui| {
             for (name, desc) in ports {
@@ -628,17 +628,17 @@ fn port_row(
         ui.spacing_mut().item_spacing.x = 10.0;
         cell_label(ui, title, label_w, 34.0, 15.0, text());
         let cell = ui.allocate_ui_with_layout(
-            vec2(ctrl_w, 34.0),
+            vec2(ctrl_w, 34.0 * text_k()),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                ui.set_min_size(vec2(ctrl_w, 34.0));
+                ui.set_min_size(vec2(ctrl_w, 34.0 * text_k()));
                 port_combo(ui, title, value, ports, ctrl_w)
             },
         );
         changed = cell.inner;
         hint_cell(ui, hint, hint_w);
     });
-    ui.add_space(20.0);
+    ui.add_space(20.0 * text_k());
     changed
 }
 
@@ -706,7 +706,7 @@ fn devices_tab(ui: &mut Ui, st: &mut SettingsState) {
                 .enumerate()
             {
                 let btn = soft_button(*name);
-                if pointing(ui.add_sized([bw.max(60.0), 44.0], btn)).clicked() {
+                if pointing(ui.add_sized([bw.max(60.0), 44.0 * text_k()], btn)).clicked() {
                     st.jobs.push(match i {
                         0 => Job::Ports,
                         1 => Job::Scan,
@@ -754,8 +754,8 @@ fn devices_tab(ui: &mut Ui, st: &mut SettingsState) {
         );
         ui.add_space(8.0);
         let label = "Открыть страницу драйвера Adam";
-        let bw2 = btn_text_w(ui, label, 15.0) + 34.0;
-        if pointing(ui.add_sized([bw2, 40.0], btn_text(label))).clicked() {
+        let bw2 = btn_text_w(ui, label, 15.0) + 34.0 * text_k();
+        if pointing(ui.add_sized([bw2, 40.0 * text_k()], btn_text(label))).clicked() {
             st.jobs.push(Job::OpenAdam);
         }
 
@@ -769,7 +769,7 @@ fn devices_tab(ui: &mut Ui, st: &mut SettingsState) {
             ui.add(egui::Label::new(rich).wrap());
         }
     });
-    ui.add_space(12.0);
+    ui.add_space(12.0 * text_k());
 }
 
 static PPP_BASE_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -809,20 +809,20 @@ fn font_scale_block(ui: &mut Ui) {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             cell_label(ui, "Масштаб интерфейса", label_w, 36.0, 15.0, text());
-            let (r1, _) = ui.allocate_exact_size(vec2(56.0, 36.0), egui::Sense::hover());
+            let (r1, _) = ui.allocate_exact_size(vec2(56.0 * text_k(), 36.0 * text_k()), egui::Sense::hover());
             if pointing(ui.put(r1, soft_button("-"))).clicked() {
                 set_ui_factor(ui, ui_factor() * 0.9);
             }
             let rest = ctrl_w + hint_w - 10.0;
-            let (r2, _) = ui.allocate_exact_size(vec2(rest, 36.0), egui::Sense::hover());
-            let plus = egui::Rect::from_min_size(r2.left_top(), vec2(56.0, 36.0));
+            let (r2, _) = ui.allocate_exact_size(vec2(rest, 36.0 * text_k()), egui::Sense::hover());
+            let plus = egui::Rect::from_min_size(r2.left_top(), vec2(56.0 * text_k(), 36.0 * text_k()));
             if pointing(ui.put(plus, soft_button("+"))).clicked() {
                 set_ui_factor(ui, ui_factor() * 1.1);
             }
-            let reset_w = 170.0_f32.min(rest - 66.0).max(90.0);
+            let reset_w = (170.0 * text_k()).min(rest - 66.0 * text_k()).max(90.0 * text_k());
             let reset = egui::Rect::from_min_size(
                 egui::pos2(r2.right() - reset_w, r2.top()),
-                vec2(reset_w, 36.0),
+                vec2(reset_w, 36.0 * text_k()),
             );
             if pointing(ui.put(reset, soft_button("Сброс"))).clicked() {
                 set_ui_factor(ui, 1.0);
@@ -840,7 +840,7 @@ fn font_scale_block(ui: &mut Ui) {
             .wrap(),
         );
     });
-    ui.add_space(12.0);
+    ui.add_space(12.0 * text_k());
 }
 
 fn btn_text_w(ui: &Ui, s: &str, size: f32) -> f32 {
@@ -904,7 +904,7 @@ pub fn draw(ui: &mut Ui, st: &mut SettingsState) -> bool {
     ui.add_space(2.0);
     ui.columns(3, |cols| {
         let w = cols[0].available_width();
-        if pointing(cols[0].add_sized([w, 48.0], soft_button("Сброс по умолчанию"))).clicked() {
+        if pointing(cols[0].add_sized([w, 48.0 * text_k()], soft_button("Сброс по умолчанию"))).clicked() {
             reset_defaults(st);
         }
         if st.autosave {
@@ -912,13 +912,13 @@ pub fn draw(ui: &mut Ui, st: &mut SettingsState) -> bool {
                 .fill(accent_dim())
                 .stroke(egui::Stroke::new(1.0, accent_dim_border()))
                 .corner_radius(egui::CornerRadius::same(4));
-            let _ = cols[1].add_sized([w, 48.0], btn);
-        } else if pointing(cols[1].add_sized([w, 48.0], soft_button("Сохранить"))).clicked() {
+            let _ = cols[1].add_sized([w, 48.0 * text_k()], btn);
+        } else if pointing(cols[1].add_sized([w, 48.0 * text_k()], soft_button("Сохранить"))).clicked() {
             if !st.jobs.contains(&Job::Save) {
                 st.jobs.push(Job::Save);
             }
         }
-        if pointing(cols[2].add_sized([w, 48.0], soft_button("Выход"))).clicked() {
+        if pointing(cols[2].add_sized([w, 48.0 * text_k()], soft_button("Выход"))).clicked() {
             close = true;
         }
     });
@@ -942,7 +942,7 @@ pub fn draw(ui: &mut Ui, st: &mut SettingsState) -> bool {
             }
         }
         if st.autosave {
-            let (rect, _) = cols[2].allocate_exact_size(vec2(cols[2].available_width(), 38.0), egui::Sense::hover());
+            let (rect, _) = cols[2].allocate_exact_size(vec2(cols[2].available_width(), 38.0 * text_k()), egui::Sense::hover());
             cols[2].painter().rect_filled(rect, 3.0, accent());
             cols[2].painter().text(
                 rect.left_center() + vec2(10.0, 0.0),
@@ -968,10 +968,10 @@ pub fn draw(ui: &mut Ui, st: &mut SettingsState) -> bool {
 
     // ---------- вкладки: плоская лента ttk.Notebook вплотную к телу ----------
     let strip_w = ui.available_width();
-    let tab_h = 40.0;
+    let tab_h = 40.0 * text_k();
     let mut tab_w: Vec<f32> = TABS
         .iter()
-        .map(|t| (btn_text_w(ui, t, 15.0) + 46.0).max(120.0))
+        .map(|t| (btn_text_w(ui, t, 15.0) + 46.0 * text_k()).max(120.0 * text_k()))
         .collect();
     let total_w: f32 = tab_w.iter().sum();
     if total_w > strip_w {
