@@ -7,6 +7,17 @@ pub const SC: f32 = 1.3;
 /// Компенсация мелкого экрана: 1.0 при полном масштабе, до 2.0 на маленьком.
 static TEXT_K: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F800000);
 
+/// Пользовательский масштаб текста главного окна (кнопки −/+ в шапке и в настройках).
+static USER_K: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F800000);
+
+pub fn set_user_k(k: f32) {
+    USER_K.store(k.clamp(0.7, 1.8).to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn user_k() -> f32 {
+    f32::from_bits(USER_K.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 pub fn set_text_k(k: f32) {
     TEXT_K.store(k.clamp(1.0, 2.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
@@ -81,7 +92,7 @@ pub fn widget_line() -> Color32 {
 }
 /// Кегль виджетов: база Tkinter × коэффициент плотности.
 pub fn tf(x: f32) -> f32 {
-    x * 1.35 * text_k()
+    x * 1.35
 }
 /// Disabled-акцент кнопки «Сохранить» (#234A49).
 pub fn accent_dim() -> Color32 {

@@ -11,7 +11,6 @@ mod splash;
 
 // коэффициент шрифтов = масштаб монитора (ppp до принудительного 1.0)
 static FONT_K: AtomicU32 = AtomicU32::new(0x3FC00000);
-static FONT_USER: AtomicU32 = AtomicU32::new(0x3F800000);
 static SCALE_LOCK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PHYS_W: AtomicU32 = AtomicU32::new(0);
 fn spaced1(s: &str) -> String {
@@ -70,11 +69,11 @@ fn spaced(s: &str) -> String {
 }
 
 fn fk() -> f32 {
-    f32::from_bits(FONT_K.load(Ordering::Relaxed)) * f32::from_bits(FONT_USER.load(Ordering::Relaxed))
+    f32::from_bits(FONT_K.load(Ordering::Relaxed)) * ui::theme::user_k()
 }
 
 fn font_user() -> f32 {
-    f32::from_bits(FONT_USER.load(Ordering::Relaxed))
+    ui::theme::user_k()
 }
 
 // ================= палитра (theme.py + замеры оригинала) =================
@@ -1723,10 +1722,20 @@ fn label_fit(
         .text(pos, align, text, egui::FontId::proportional(size), color);
 }
 
+/// Кэш измерений: write-lock шрифтов берётся один раз на ключ, а не каждый кадр.
+thread_local! {
+    static FIT_CACHE: std::cell::RefCell<std::collections::HashMap<(String, u32, u32), f32>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
 /// Кегль, при котором текст влезает в ширину: кнопки не должны перекрывать соседей.
 fn fit_size(ui: &egui::Ui, text: &str, size: f32, max_w: f32) -> f32 {
     if max_w <= 6.0 {
         return size;
+    }
+    let key = (text.to_owned(), size.to_bits(), max_w.to_bits());
+    if let Some(v) = FIT_CACHE.with(|c| c.borrow().get(&key).copied()) {
+        return v;
     }
     let g = ui.ctx().fonts_mut(|f| {
         f.layout_no_wrap(
@@ -1735,11 +1744,18 @@ fn fit_size(ui: &egui::Ui, text: &str, size: f32, max_w: f32) -> f32 {
             egui::Color32::BLACK,
         )
     });
-    if g.size().x <= max_w {
+    let v = if g.size().x <= max_w {
         size
     } else {
         (size * max_w / g.size().x).max(7.0)
-    }
+    };
+    FIT_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() < 512 {
+            c.insert(key, v);
+        }
+    });
+    v
 }
 
 fn button(
@@ -2010,8 +2026,7 @@ impl eframe::App for App {
             TEXT(),
             10.0,
         ) {
-            let v = (font_user() - 0.1).clamp(0.7, 1.6);
-            FONT_USER.store(v.to_bits(), Ordering::Relaxed);
+            ui::theme::set_user_k(font_user() - 0.1);
         }
         label(
             ui,
@@ -2030,8 +2045,7 @@ impl eframe::App for App {
             TEXT(),
             14.0,
         ) {
-            let v = (font_user() + 0.1).clamp(0.7, 1.6);
-            FONT_USER.store(v.to_bits(), Ordering::Relaxed);
+            ui::theme::set_user_k(font_user() + 0.1);
         }
         if button(
             ui,
@@ -2042,7 +2056,7 @@ impl eframe::App for App {
             TEXT(),
             14.0,
         ) {
-            FONT_USER.store(1.0f32.to_bits(), Ordering::Relaxed);
+            ui::theme::set_user_k(1.0);
         }
         if button(
             ui,
