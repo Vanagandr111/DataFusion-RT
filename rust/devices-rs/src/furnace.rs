@@ -26,19 +26,20 @@ pub struct FurnaceConfig {
 impl Default for FurnaceConfig {
     fn default() -> Self {
         Self {
+            // ровно как config.yaml / Python-оригинал: dk518, 7E1, FC4, регистры 90/91
             enabled: true,
-            port: "COM11".to_string(),
+            port: "COM20".to_string(),
             baudrate: 9600,
-            bytesize: 8,
-            parity: "N".to_string(),
+            bytesize: 7,
+            parity: "E".to_string(),
             stopbits: 1.0,
-            timeout: 1.0,
+            timeout: 1.5,
             slave_id: 1,
-            register_pv: 0,
-            register_sv: 1,
-            scale_factor: 1.0,
-            register_mode_pv: 3,
-            register_mode_sv: 3,
+            register_pv: 90,
+            register_sv: 91,
+            scale_factor: 0.1,
+            register_mode_pv: 4,
+            register_mode_sv: 4,
             read_only: true,
         }
     }
@@ -225,6 +226,7 @@ impl FurnaceReader {
         while Instant::now() < deadline {
             let chunk = self.port.as_mut()?.read_available(256);
             if chunk.is_empty() {
+                std::thread::sleep(Duration::from_millis(2));
                 continue;
             }
             buf.extend_from_slice(&chunk);
@@ -519,5 +521,39 @@ mod tests {
         }
         assert!((reader.pv.unwrap().0 - 0.3).abs() < 1e-9);
         assert!((reader.sv.unwrap().0 - 1.0).abs() < 1e-9);
+    }
+}
+
+#[cfg(test)]
+mod dk518_tests {
+    use super::*;
+
+    #[test]
+    fn dk518_request_matches_python() {
+        // config.yaml: function 4, address 90, count 2
+        let q = build_read_request(1, 4, 90, 2);
+        assert_eq!(
+            q,
+            vec![0x01, 0x04, 0x00, 0x5A, 0x00, 0x02, 0x51, 0xD8]
+        );
+    }
+
+    #[test]
+    fn dk518_response_parses_and_scales() {
+        let resp = [0x01u8, 0x04, 0x04, 0x10, 0x69, 0x10, 0x68, 0x23, 0x76];
+        let regs = parse_read_response(&resp, 1, 4).expect("ответ должен разобраться");
+        assert_eq!(regs, vec![4201, 4200]);
+        let cfg = FurnaceConfig::default();
+        assert_eq!(regs[0] as f64 * cfg.scale_factor, 420.1);
+        assert_eq!(regs[1] as f64 * cfg.scale_factor, 420.0);
+    }
+
+    #[test]
+    fn dk518_port_is_7e1() {
+        let cfg = FurnaceConfig::default();
+        assert_eq!(cfg.bytesize, 7);
+        assert_eq!(cfg.parity, "E");
+        assert_eq!(cfg.register_mode_pv, 4);
+        assert_eq!(cfg.register_pv, 90);
     }
 }

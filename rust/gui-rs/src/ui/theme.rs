@@ -4,9 +4,20 @@ use eframe::egui::{vec2, Align2, Color32, FontId, Pos2, Rect, Ui};
 
 /// Коэффициент перевода логических единиц Tkinter в пиксели окна.
 pub const SC: f32 = 1.3;
+/// Компенсация мелкого экрана: 1.0 при полном масштабе, до 2.0 на маленьком.
+static TEXT_K: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F800000);
+
+pub fn set_text_k(k: f32) {
+    TEXT_K.store(k.clamp(1.0, 2.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn text_k() -> f32 {
+    f32::from_bits(TEXT_K.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 /// Масштаб шрифтов относительно базового кегля Tkinter.
 pub fn fk() -> f32 {
-    1.65
+    1.65 * text_k()
 }
 
 pub const fn c(r: u8, g: u8, b: u8) -> Color32 {
@@ -70,7 +81,7 @@ pub fn widget_line() -> Color32 {
 }
 /// Кегль виджетов: база Tkinter × коэффициент плотности.
 pub fn tf(x: f32) -> f32 {
-    x * 1.35
+    x * 1.35 * text_k()
 }
 /// Disabled-акцент кнопки «Сохранить» (#234A49).
 pub fn accent_dim() -> Color32 {

@@ -969,10 +969,17 @@ pub fn draw(ui: &mut Ui, st: &mut SettingsState) -> bool {
     // ---------- вкладки: плоская лента ttk.Notebook вплотную к телу ----------
     let strip_w = ui.available_width();
     let tab_h = 40.0;
-    let tab_w: Vec<f32> = TABS
+    let mut tab_w: Vec<f32> = TABS
         .iter()
         .map(|t| (btn_text_w(ui, t, 15.0) + 46.0).max(120.0))
         .collect();
+    let total_w: f32 = tab_w.iter().sum();
+    if total_w > strip_w {
+        let k = strip_w / total_w;
+        for w in tab_w.iter_mut() {
+            *w *= k;
+        }
+    }
     let (band_rect, _) = ui.allocate_exact_size(vec2(strip_w, tab_h), egui::Sense::hover());
     ui.painter().rect_filled(band_rect, 0.0, card());
     {

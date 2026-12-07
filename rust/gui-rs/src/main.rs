@@ -30,6 +30,34 @@ fn spaced1(s: &str) -> String {
     out
 }
 
+fn cfg_get(map: &std::collections::HashMap<String, String>, key: &str, def: &str) -> String {
+    map.get(key).cloned().unwrap_or_else(|| def.to_string())
+}
+
+/// Параметры печи строго из config.yaml — как в Python-оригинале (7E1, FC4, адреса 90/91).
+fn furnace_cfg(port: &str, timeout: f32) -> devices_rs::FurnaceConfig {
+    let v = ui::settings::load_values(&ui::settings::config_file_path());
+    let num = |key: &str, def: f32| -> f32 {
+        cfg_get(&v, key, &def.to_string()).trim().parse().unwrap_or(def)
+    };
+    devices_rs::FurnaceConfig {
+        enabled: true,
+        port: port.to_string(),
+        baudrate: num("furnace.baudrate", 9600.0) as u32,
+        bytesize: num("furnace.bytesize", 7.0) as u8,
+        parity: cfg_get(&v, "furnace.parity", "E"),
+        stopbits: num("furnace.stopbits", 1.0),
+        timeout,
+        slave_id: num("furnace.slave_id", 1.0) as u8,
+        register_pv: num("furnace.register_pv", 90.0) as u16,
+        register_sv: num("furnace.register_sv", 91.0) as u16,
+        scale_factor: num("furnace.scale_factor", 0.1) as f64,
+        register_mode_pv: num("furnace.register_mode_pv", 4.0) as u8,
+        register_mode_sv: num("furnace.register_mode_sv", 4.0) as u8,
+        read_only: true,
+    }
+}
+
 fn spaced(s: &str) -> String {
     let mut out = String::new();
     for (i, ch) in s.chars().enumerate() {
@@ -1459,9 +1487,16 @@ impl App {
             }
         }
         cc.egui_ctx.set_pixels_per_point(zoom);
-        // шрифт не должен мельчать вместе с геометрией: компенсируем масштаб
-        let font_k = native_ppp * (1.0 / zoom.max(0.4)).min(1.12);
+        // шрифт не должен мельчать вместе с геометрией: компенсируем масштаб полностью
+        let mut text_comp = (1.0 / zoom.max(0.4)).clamp(1.0, 2.0);
+        if let Ok(v) = std::env::var("FUSION_TEXT_K") {
+            if let Ok(k) = v.parse::<f32>() {
+                text_comp = k.clamp(1.0, 2.2);
+            }
+        }
+        let font_k = native_ppp * text_comp;
         FONT_K.store(font_k.to_bits(), Ordering::Relaxed);
+        ui::theme::set_text_k(text_comp);
         log_click(&format!("autoscale mon {:.0}x{:.0} ppp {zoom:.3}", mon.x, mon.y));
         cc.egui_ctx.set_fonts(fonts);
 
@@ -1673,6 +1708,40 @@ enum Style {
     Stop,     // плоский #4B3528
 }
 
+/// Текст с подгонкой кегля под доступную ширину (без наезда на соседний контрол).
+fn label_fit(
+    ui: &egui::Ui,
+    pos: egui::Pos2,
+    text: &str,
+    fs: f32,
+    color: egui::Color32,
+    align: egui::Align2,
+    max_w: f32,
+) {
+    let size = fit_size(ui, text, fs * fk(), max_w);
+    ui.painter()
+        .text(pos, align, text, egui::FontId::proportional(size), color);
+}
+
+/// Кегль, при котором текст влезает в ширину: кнопки не должны перекрывать соседей.
+fn fit_size(ui: &egui::Ui, text: &str, size: f32, max_w: f32) -> f32 {
+    if max_w <= 6.0 {
+        return size;
+    }
+    let g = ui.ctx().fonts_mut(|f| {
+        f.layout_no_wrap(
+            text.to_owned(),
+            egui::FontId::proportional(size),
+            egui::Color32::BLACK,
+        )
+    });
+    if g.size().x <= max_w {
+        size
+    } else {
+        (size * max_w / g.size().x).max(7.0)
+    }
+}
+
 fn button(
     ui: &egui::Ui,
     rect: egui::Rect,
@@ -1710,11 +1779,12 @@ fn button(
         }
         _ => {}
     }
+    let fitted = fit_size(ui, label, fs * fk(), rect.width() - 6.0);
     p.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         label,
-        egui::FontId::proportional(fs * fk()),
+        egui::FontId::proportional(fitted),
         txt,
     );
     let resp = ui.interact(rect, ui.scope_id().with(key), egui::Sense::click());
@@ -1922,13 +1992,14 @@ impl eframe::App for App {
         ) {
             LIGHT.store(!is_light(), std::sync::atomic::Ordering::Relaxed);
         }
-        label(
+        label_fit(
             ui,
             egui::pos2(X(406.0), ty + th / 2.0),
             "Размер шрифта",
             14.0,
             SUBTEXT(),
             egui::Align2::LEFT_CENTER,
+            X(563.0) - X(406.0) - 8.0,
         );
         if button(
             ui,
@@ -3840,11 +3911,7 @@ impl App {
                 port: self.port_scale.clone(),
                 ..Default::default()
             },
-            furnace: devices_rs::FurnaceConfig {
-                enabled: true,
-                port: self.port_furnace.clone(),
-                ..Default::default()
-            },
+            furnace: furnace_cfg(&self.port_furnace, 1.5),
         };
         self.acq = Some(devices_rs::Acquisition::start(cfg, tx));
         self.acq_rx = Some(rx);
@@ -4287,7 +4354,7 @@ impl App {
                         r.close();
                     }
                     if found_furnace.is_empty() {
-                        let cfg = devices_rs::FurnaceConfig { port: name.clone(), timeout: 0.4, ..Default::default() };
+                        let cfg = furnace_cfg(name, 0.8);
                         let mut r = devices_rs::FurnaceReader::new(cfg, false);
                         if r.connect() {
                             let (pv, sv) = r.read_temperatures();
@@ -4346,7 +4413,7 @@ impl App {
                 if port.is_empty() {
                     return "Укажите порт печи".to_string();
                 }
-                let cfg = devices_rs::FurnaceConfig { port: port.clone(), timeout: 1.0, ..Default::default() };
+                let cfg = furnace_cfg(&port, 1.5);
                 let mut r = devices_rs::FurnaceReader::new(cfg, false);
                 if !r.connect() {
                     r.close();
