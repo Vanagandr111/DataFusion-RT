@@ -311,7 +311,9 @@ impl PassiveFurnaceReader {
             self.config.timeout,
         );
         match ComPort::open(settings) {
-            Ok(port) => {
+            Ok(mut port) => {
+                // python open_passive_furnace_serial: rts = False, dtr = False
+                let _ = port.release_handshake_lines();
                 self.port = Some(port);
                 self.next_connect_at = Instant::now();
                 true

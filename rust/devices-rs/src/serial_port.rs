@@ -93,6 +93,14 @@ impl ComPort {
         self.inner.flush().map_err(|e| e.to_string())
     }
 
+    /// Python open_passive_furnace_serial после открытия делает
+    /// rts = False, dtr = False; без этого half-duplex RS-485 адаптер
+    /// может не слышать входящий трафик печи.
+    pub fn release_handshake_lines(&mut self) -> Result<(), String> {
+        self.inner.write_request_to_send(false).map_err(|e| e.to_string())?;
+        self.inner.write_data_terminal_ready(false).map_err(|e| e.to_string())
+    }
+
     pub fn bytes_available(&mut self) -> usize {
         self.inner.bytes_to_read().unwrap_or(0) as usize
     }

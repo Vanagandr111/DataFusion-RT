@@ -4428,20 +4428,56 @@ impl App {
                     return "Укажите порт печи".to_string();
                 }
                 let cfg = furnace_cfg(&port, 1.5);
-                let mut r = devices_rs::FurnaceReader::new(cfg, false);
-                if !r.connect() {
+                let probe_timeout = cfg.timeout;
+                let values = ui::settings::load_values(&ui::settings::config_file_path());
+                let driver = cfg_get(&values, "furnace.driver", "dk518").trim().to_lowercase();
+                if driver == "dk518" {
+                    // Python probe_furnace (dk518): пассивное прослушивание до
+                    // дедлайна max(2.5, timeout*8) — контроллер сам шлёт трафик.
+                    let mut r = devices_rs::PassiveFurnaceReader::new(cfg, false);
+                    let deadline = std::time::Instant::now()
+                        + std::time::Duration::from_secs_f32((probe_timeout * 8.0).max(2.5));
+                    let mut heard: Option<(Option<f64>, Option<f64>)> = None;
+                    while std::time::Instant::now() < deadline {
+                        let (pv, sv) = r.read_temperatures();
+                        if pv.is_some() || sv.is_some() {
+                            heard = Some((pv, sv));
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
                     r.close();
-                    return format!("Печь: порт {port} не открылся");
-                }
-                let (pv, sv) = r.read_temperatures();
-                r.close();
-                match (pv, sv) {
-                    (None, None) => format!("Печь {port}: порт открыт, ответа Modbus нет"),
-                    _ => format!(
-                        "Печь {port}: PV = {}, SV = {}",
-                        pv.map(|v| format!("{v:.1}")).unwrap_or_else(|| "--".into()),
-                        sv.map(|v| format!("{v:.1}")).unwrap_or_else(|| "--".into())
-                    ),
+                    match heard {
+                        Some((Some(pv), _)) => format!(
+                            "Печь обнаружена на {port}: камера {pv:.2} °C (пассивное прослушивание)"
+                        ),
+                        Some((None, Some(sv))) => format!(
+                            "Печь обнаружена на {port}: термопара {sv:.2} °C (пассивное прослушивание)"
+                        ),
+                        _ => format!(
+                            "На {port} не замечен трафик печи. Пассивная проверка ничего не услышала."
+                        ),
+                    }
+                } else {
+                    let mut r = devices_rs::FurnaceReader::new(cfg, false);
+                    if !r.connect() {
+                        let err = r.last_error.clone();
+                        r.close();
+                        return format!("Печь: порт {port} не открылся. {err}");
+                    }
+                    let (pv, sv) = r.read_temperatures();
+                    r.close();
+                    match (pv, sv) {
+                        (None, None) => format!(
+                            "Нет ответа Modbus от {port}. Проверьте адрес устройства и регистры."
+                        ),
+                        (Some(pv), _) => format!(
+                            "Печь обнаружена на {port}: текущая температура {pv:.2} °C"
+                        ),
+                        (None, Some(sv)) => format!(
+                            "Печь обнаружена на {port}: заданная температура {sv:.2} °C"
+                        ),
+                    }
                 }
             }
             "open_adam" => {
