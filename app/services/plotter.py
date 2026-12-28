@@ -991,7 +991,7 @@ class LivePlotter:
         if self._view_mode == self.VIEW_DTDT:
             return ["temperature", "thermocouple"]
         if self._view_mode == self.VIEW_FORECAST:
-            return ["forecast_fact", "forecast_models"]
+            return ["forecast_fact", "forecast_midilli", "forecast_avrami", "forecast_bounds"]
         if self._view_mode == self.VIEW_MASS:
             return ["mass"]
         if self._view_mode in {self.VIEW_TEMP, self.VIEW_DELTA}:
@@ -1879,27 +1879,48 @@ class LivePlotter:
         handles = []
         fact = fc.get("fact")
         if fact and self.is_series_visible("forecast_fact"):
-            handle = axis.plot(fact[0], fact[1], color=self._plot_theme.mass_line, linewidth=2.2, label="Факт (измерено)")[0]
-            handles.append(handle)
-        if self.is_series_visible("forecast_models"):
-            for curve in fc.get("curves", []):
-                axis.plot(curve["ts"], curve["vals"], color=curve["color"], linewidth=2.0,
-                          linestyle=curve.get("style", "-"), label=curve["label"])
-        boundary = fc.get("boundary")
-        if boundary is not None:
-            axis.axvline(boundary, color=self._plot_theme.spine, linestyle="--", linewidth=1.1, alpha=0.8)
-            axis.text(boundary, 0.985, " конец обучения", transform=axis.get_xaxis_transform(),
-                      fontsize=max(8, self._tick_size), color=self._plot_theme.legend_text, va="top", ha="left")
+            h = axis.plot(fact[0], fact[1], color=self._plot_theme.mass_line, linewidth=2.2, label="Факт (измерено)")[0]
+            handles.append(h)
+        for model in fc.get("models", []):
+            if not self.is_series_visible(model["key"]):
+                continue
+            first = True
+            for seg_ts, seg_vals, style in model.get("segments", []):
+                if not seg_ts:
+                    continue
+                h = axis.plot(seg_ts, seg_vals, color=model["color"], linewidth=2.0, linestyle=style,
+                              label=model["label"] if first else None)[0]
+                if first:
+                    handles.append(h)
+                    first = False
+        if self.is_series_visible("forecast_bounds"):
+            for mark in fc.get("marks", []):
+                axis.axvline(mark["ts"], color=mark.get("color", self._plot_theme.spine),
+                             linestyle=mark.get("linestyle", "--"), linewidth=1.1, alpha=0.85)
+                axis.text(mark["ts"], 0.985, " " + mark.get("label", ""),
+                          transform=axis.get_xaxis_transform(), fontsize=max(8, self._tick_size),
+                          color=self._plot_theme.legend_text, va="top", ha="left")
         info = fc.get("info") or ""
         if info:
             axis.text(0.985, 0.02, info, transform=axis.transAxes, ha="right", va="bottom",
                       fontsize=max(8, self._tick_size), color=self._plot_theme.legend_text,
                       bbox={"boxstyle": "round,pad=0.4", "fc": self._plot_theme.legend_bg,
                             "ec": self._plot_theme.legend_edge, "alpha": 0.92})
+        # ось X: до самого далёкого горизонта + 3% запаса; ось Y по объединению
+        x_right = fc.get("x_max")
+        if x_right is not None:
+            axis.set_xlim(fc.get("x_min") or self.timestamps[0], x_right)
+        vals = []
+        for series in [fact] + [seg for m in fc.get("models", []) for seg in [(s[0], s[1]) for s in m.get("segments", [])]]:
+            if series:
+                vals.extend([v for v in series[1] if isinstance(v, (int, float)) and v == v])
+        if vals:
+            lo, hi = min(vals), max(vals)
+            pad = max(1e-9, (hi - lo) * 0.10)
+            axis.set_ylim(lo - pad, hi + pad)
         self._style_time_axis(axis)
         self._style_legend(axis, handles)
         self.figure.suptitle(fc.get("title", "Прогноз"), fontsize=self._title_size, fontweight="bold", color=self._plot_theme.title)
-        self.autoscale(draw=False)
 
     def _draw_dtdt_view(self) -> None:
         axis = self.figure.add_subplot(111)
@@ -2312,10 +2333,10 @@ class LivePlotter:
             if series_key == "thermocouple":
                 return "dT/dt уставки"
         if self._view_mode == self.VIEW_FORECAST:
-            if series_key == "forecast_fact":
-                return "Факт (измерено)"
-            if series_key == "forecast_models":
-                return "Прогноз модели"
+            names = {"forecast_fact": "Факт (измерено)", "forecast_midilli": "Прогноз Мидилли",
+                     "forecast_avrami": "Прогноз Аврами", "forecast_bounds": "Границы обучения"}
+            if series_key in names:
+                return names[series_key]
         return series_display_name(
             self._view_mode, self._normalization_enabled, series_key, self.VIEW_DTG
         )

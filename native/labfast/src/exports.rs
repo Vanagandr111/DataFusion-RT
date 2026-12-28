@@ -38,14 +38,25 @@ pub unsafe extern "C" fn labfast_fit_kinetics(
             let has_temps = !pv.is_null() && !sv.is_null();
             let pv_s = if has_temps { slice::from_raw_parts(pv, len) } else { &[] };
             let sv_s = if has_temps { slice::from_raw_parts(sv, len) } else { &[] };
+            // устойчивое падение: 3 подряд точки с dm >= 0.15%, либо
+            // PV >= SV - 10 C (при SV > 50) и dm >= 0.10%
+            let mut run = 0usize;
             for i in 0..len {
                 let m = masses[i];
                 let dm = (m0 - m) / m0 * 100.0;
-                let mut hot = dm >= 0.10;
-                if !hot && has_temps {
+                let mut hot = false;
+                if dm >= 0.15 {
+                    run += 1;
+                    if run >= 3 {
+                        hot = true;
+                    }
+                } else {
+                    run = 0;
+                }
+                if !hot && has_temps && dm >= 0.10 {
                     let p = pv_s[i];
                     let s = sv_s[i];
-                    if p.is_finite() && s.is_finite() && s > 50.0 && p >= s - 5.0 {
+                    if p.is_finite() && s.is_finite() && s > 50.0 && p >= s - 10.0 {
                         hot = true;
                     }
                 }
@@ -149,6 +160,48 @@ pub unsafe extern "C" fn labfast_smooth_centered(
             }
         }
         out[i] = if count == 0 { f64::NAN } else { sum / count as f64 };
+    }
+    0
+}
+
+/// Центрированная оконная DTG: (v(t+W/2) - v(t-W/2)) / (W/60), на краях односторонняя.
+#[no_mangle]
+pub unsafe extern "C" fn labfast_cumulative_dtg_centered(
+    times_us: *const i64,
+    values: *const f64,
+    len: usize,
+    window_s: f64,
+    dst: *mut f64,
+) -> i32 {
+    if times_us.is_null() || values.is_null() || dst.is_null() {
+        return 1;
+    }
+    let t = slice::from_raw_parts(times_us, len);
+    let v = slice::from_raw_parts(values, len);
+    let out = slice::from_raw_parts_mut(dst, len);
+    let w_us = ((if window_s > 0.0 { window_s } else { 60.0 }) * 1_000_000.0) as i64;
+    let half = w_us / 2;
+    for i in 0..len {
+        if !v[i].is_finite() {
+            out[i] = f64::NAN;
+            continue;
+        }
+        // назад до t - W/2
+        let mut j = i;
+        while j > 0 && t[i] - t[j] < half {
+            j -= 1;
+        }
+        // вперёд до t + W/2
+        let mut k = i;
+        while k + 1 < len && t[k + 1] - t[i] <= half {
+            k += 1;
+        }
+        if j == k {
+            out[i] = f64::NAN;
+            continue;
+        }
+        let dt_min = (t[k] - t[j]) as f64 / 60_000_000.0;
+        out[i] = if dt_min <= 0.0 { f64::NAN } else { (v[k] - v[j]) / dt_min };
     }
     0
 }

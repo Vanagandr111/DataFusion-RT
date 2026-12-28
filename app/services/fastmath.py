@@ -73,6 +73,7 @@ def _load():
             ]
             lib.labfast_eval_kinetics.restype = ctypes.c_int
             lib.labfast_smooth_centered.argtypes = [ptr, ctypes.c_size_t, ctypes.c_size_t, ptr]
+            lib.labfast_cumulative_dtg_centered.argtypes = [iptr, ptr, ctypes.c_size_t, ctypes.c_double, ptr]
             lib.labfast_smooth_centered.restype = ctypes.c_int
             for name in (
                 "labfast_moving_median",
@@ -177,11 +178,12 @@ def cumulative_dtg(
     t = _to_us_array(stamps)
     v = _to_array(values)
     dst = (ctypes.c_double * len(values))()
-    if lib.labfast_cumulative_dtg(t, v, len(values), float(window_seconds), 0, dst) != 0:
+    if lib.labfast_cumulative_dtg_centered(t, v, len(values), float(window_seconds), dst) != 0:
         return None
     out = list(dst)
-    if smooth and smooth_window > 1:
-        smoothed = smooth_trailing(out, smooth_window)
+    if smooth and smooth_window > 2:
+        w = smooth_window | 1
+        smoothed = smooth_centered(out, w)
         if smoothed is not None:
             out = smoothed
     return out

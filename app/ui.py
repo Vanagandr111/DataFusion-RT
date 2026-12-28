@@ -118,13 +118,14 @@ class UILogHandler(logging.Handler):
 
 
 class LabForgeApp(tk.Tk):
-    FORECAST_PRESETS = [
-        ("Аврами: 30 мин → 90 мин (изотерма)", 0, 0.0, 30.0, 90.0),
-        ("Мидилли: 2 ч → 9 ч (длинный)", 1, 0.0, 120.0, 540.0),
-        ("Мидилли: 1 ч → 8 ч (горяч. старт)", 1, 0.0, 60.0, 480.0),
-        ("Сравнение 3 окон: 30м / 1ч / 2ч → 9ч", 2, 0.0, 120.0, 540.0),
-        ("Свой диапазон...", 2, 0.0, 120.0, 540.0),
-    ]
+    FORECAST_LEARN = ["Все данные (по умолчанию)", "Первые 30 мин", "Первый 1 час", "Первые 2 часа", "Свой диапазон (мин)"]
+    FORECAST_HORIZON = ["+2 ч", "+4 ч", "до 5 ч", "до 8 ч", "до 9 ч"]
+    FORECAST_HINTS = {
+        0: "Используются все накопленные точки для максимальной точности экстраполяции вперёд.",
+        1: "Точно примерно на +1 ч вперёд (при горячем старте в прогретую печь); дальше погрешность сильно растёт.",
+        2: "Достаточно при горячем старте; при холодном старте хвост на 5–8 ч может сильно занижаться.",
+        3: "Оптимальный минимум для прогноза на 5–9 часов: сушка завершена, хвост b определяется надёжно.",
+    }
     def __init__(
         self, config: AppConfig, config_path: Path, logger: logging.Logger
     ) -> None:
@@ -702,21 +703,22 @@ class LabForgeApp(tk.Tk):
         self.forecast_panel.grid_columnconfigure(0, weight=1)
         bar = ttk.Frame(self.forecast_panel, style="CardAlt.TFrame")
         bar.grid(row=0, column=0, sticky="w")
-        ttk.Label(bar, text="Пресет:", style="CardText.TLabel").pack(side="left", padx=(0, self._pad_x(4)))
-        self.forecast_preset_var = tk.StringVar(value=self.FORECAST_PRESETS[0][0])
-        self.forecast_preset_box = ttk.Combobox(
-            bar, textvariable=self.forecast_preset_var, values=[x[0] for x in self.FORECAST_PRESETS],
-            state="readonly", width=34
-        )
-        self.forecast_preset_box.pack(side="left", padx=(0, self._pad_x(10)))
-        self.forecast_preset_box.bind("<<ComboboxSelected>>", lambda _e: self.run_forecast())
+        ttk.Label(bar, text="Обучение:", style="CardText.TLabel").pack(side="left", padx=(0, self._pad_x(4)))
+        self.forecast_preset_var = tk.StringVar(value=self.FORECAST_LEARN[0])
+        ttk.Combobox(bar, textvariable=self.forecast_preset_var, values=self.FORECAST_LEARN, state="readonly", width=24).pack(side="left", padx=(0, self._pad_x(8)))
+        ttk.Label(bar, text="Горизонт:", style="CardText.TLabel").pack(side="left", padx=(0, self._pad_x(4)))
+        self.forecast_horizon_var = tk.StringVar(value="")
+        ttk.Combobox(bar, textvariable=self.forecast_horizon_var, values=self.FORECAST_HORIZON, state="readonly", width=8).pack(side="left", padx=(0, self._pad_x(8)))
         ttk.Label(bar, text="Ось:", style="CardText.TLabel").pack(side="left", padx=(0, self._pad_x(4)))
         self.forecast_axis_var = tk.StringVar(value="Масса (г)")
-        ttk.Combobox(bar, textvariable=self.forecast_axis_var, values=["Масса (г)", "Потеря Δm (%)", "Гладкая DTG (%/мин)"],
-                     state="readonly", width=18).pack(side="left", padx=(0, self._pad_x(10)))
+        ttk.Combobox(bar, textvariable=self.forecast_axis_var, values=["Масса (г)", "Потеря Δm (%)", "DTG (%/мин)"],
+                     state="readonly", width=16).pack(side="left", padx=(0, self._pad_x(8)))
         self.forecast_skip_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(bar, text="Пропуск холодного старта", variable=self.forecast_skip_var,
-                        style="Card.TCheckbutton").pack(side="left", padx=(0, self._pad_x(10)))
+        ttk.Checkbutton(bar, text="Авто-старт", variable=self.forecast_skip_var, style="Card.TCheckbutton").pack(side="left", padx=(0, self._pad_x(8)))
+        self.forecast_midilli_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(bar, text="Мидилли", variable=self.forecast_midilli_var, style="Card.TCheckbutton").pack(side="left", padx=(0, self._pad_x(4)))
+        self.forecast_avrami_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(bar, text="Аврами", variable=self.forecast_avrami_var, style="Card.TCheckbutton").pack(side="left", padx=(0, self._pad_x(8)))
         ttk.Button(bar, text="Пересчитать", style="Soft.TButton", command=self.run_forecast).pack(side="left", padx=(0, self._pad_x(6)))
         ttk.Button(bar, text="⚙ Параметры", style="Soft.TButton", command=self.open_forecast_settings).pack(side="left")
         self.forecast_label = ttk.Label(self.forecast_panel, text="", style="CardText.TLabel")
@@ -5718,11 +5720,11 @@ class LabForgeApp(tk.Tk):
     # Кинетический прогноз: Аврами / Мидилли
     # ------------------------------------------------------------------
 
-    def _forecast_state(self) -> dict:
-        st = getattr(self, "_forecast_cfg", None)
+    def _forecast_cfg(self) -> dict:
+        st = getattr(self, "_forecast_state", None)
         if st is None:
-            st = {"window_min": 120.0, "model": 2, "horizon_min": 540.0, "compare3": False}
-            self._forecast_cfg = st
+            st = {"t1_min": 0.0, "manual_t1": False, "custom_end_min": None, "horizon_min": None}
+            self._forecast_state = st
         return st
 
     def _forecast_inputs(self):
@@ -5733,151 +5735,133 @@ class LabForgeApp(tk.Tk):
             return None
         t0 = stamps[0]
         times = [(t - t0).total_seconds() for t in stamps]
-        pv = list(pl.temperatures)
-        sv = list(pl.thermocouple_temperatures)
-        return t0, stamps, times, masses, pv, sv
+        return t0, stamps, times, masses, list(pl.temperatures), list(pl.thermocouple_temperatures)
 
     def _forecast_axis_kind(self) -> str:
-        v = getattr(self, "forecast_axis_var", None)
-        txt = v.get() if v is not None else "Масса (г)"
+        txt = self.forecast_axis_var.get() if hasattr(self, "forecast_axis_var") else "Масса (г)"
         if txt.startswith("Потеря"):
             return "dm"
         if "DTG" in txt:
             return "dtg"
         return "mass"
 
-    def _forecast_curve_arrays(self, t0, stamps, times, masses, fit, horizon_min, axis_kind,
-                               t_start_s, t_end_s, label, color, style):
+    def _forecast_horizon_min(self, times) -> float:
+        cfg = self._forecast_cfg()
+        if cfg.get("horizon_min"):
+            return float(cfg["horizon_min"])
+        txt = self.forecast_horizon_var.get() if hasattr(self, "forecast_horizon_var") else ""
+        table = {"+2 ч": 120.0, "+4 ч": 240.0, "до 5 ч": 300.0, "до 8 ч": 480.0, "до 9 ч": 540.0}
+        if txt in table:
+            return table[txt]
+        return 120.0 if times[-1] < 90.0 * 60.0 else 480.0
+
+    def _forecast_learn_end_s(self, times) -> tuple:
+        idx = self.FORECAST_LEARN.index(self.forecast_preset_var.get()) if self.forecast_preset_var.get() in self.FORECAST_LEARN else 0
+        cfg = self._forecast_cfg()
+        if idx == 0:
+            return times[-1], 0
+        if cfg.get("custom_end_min") and idx == 4:
+            return min(cfg["custom_end_min"] * 60.0, times[-1]), 4
+        return min((30.0 * idx) * 60.0, times[-1]), idx
+
+    def _fc_curve(self, t0, fit, t_start_s, t_end_s, horizon_min, axis_kind):
         from app.services import kinetics_fit
         from datetime import timedelta
-        end_s = max(t_end_s, times[-1]) + max(60.0, horizon_min * 60.0)
-        curve = kinetics_fit.eval_curve(t_start_s, end_s, 240, fit["m0"], fit["a"], fit["k"], fit["n"], fit["b"])
+        end_s = max(t_end_s, times_last := t_start_s)  # noqa: F841
+        curve = kinetics_fit.eval_curve(t_start_s, t_end_s + horizon_min * 60.0, 240,
+                                        fit["m0"], fit["a"], fit["k"], fit["n"], fit["b"])
         ct, cm, cdm, cdtg = curve
-        if axis_kind == "dm":
-            vals = cdm
-        elif axis_kind == "dtg":
-            vals = cdtg
-        else:
-            vals = cm
-        ts_out = [t0 + timedelta(seconds=float(x)) for x in ct]
-        return {"label": label, "color": color, "style": style, "ts": ts_out, "vals": [float(v) for v in vals]}
-
-    def _forecast_fact_arrays(self, t0, stamps, times, masses, axis_kind):
-        if axis_kind == "mass":
-            return stamps, masses
-        m0 = masses[0] if masses else 0.0
-        if axis_kind == "dm":
-            return stamps, [(m0 - m) / m0 * 100.0 if m0 else 0.0 for m in masses]
-        # dtg: сглаженная оконная DTG из кэша, если есть
-        res = self.plotter._dtg_cache_result
-        if res and len(res.get("timestamps", [])) == len(stamps):
-            return stamps, [float(v) for v in res["trend_values"]]
-        from app.services.plot_series_helpers import cumulative_dtg_values
-        return stamps, [float(v) for v in cumulative_dtg_values(stamps, masses, window_seconds=60.0, smooth=True)]
+        vals = {"mass": cm, "dm": cdm, "dtg": cdtg}[axis_kind]
+        ts = [t0 + timedelta(seconds=float(x)) for x in ct]
+        return ts, [float(v) for v in vals]
 
     def toggle_forecast_mode(self) -> None:
-        """Кнопка Прогноз: включить режим или вернуть обычный график."""
         from app.services.plotter import LivePlotter
         if self.plotter.view_mode == LivePlotter.VIEW_FORECAST:
-            self.fit_to_combined()
+            self.plotter.set_view_mode(LivePlotter.VIEW_COMBINED)
+            self._update_plot_mode_buttons()
+            self._refresh_plot_legend()
             return
         self.run_forecast()
 
-    def fit_to_combined(self) -> None:
-        from app.services.plotter import LivePlotter
-        self.plotter.set_view_mode(LivePlotter.VIEW_COMBINED)
-        self._update_plot_mode_buttons()
-        self._refresh_plot_legend()
-
-    def run_forecast(self, *, silent: bool = False) -> None:
+    def run_forecast(self) -> None:
         from app.services import kinetics_fit
         from app.services.plotter import LivePlotter
+        from datetime import timedelta
 
-        preset = self.forecast_preset_var.get() if hasattr(self, "forecast_preset_var") else ""
-        pr = next((x for x in self.FORECAST_PRESETS if x[0] == preset), self.FORECAST_PRESETS[1])
-        _, model_id, t1_min, t2_min, horizon_min = pr
-        if preset.startswith("Свой диапазон"):
-            self.open_forecast_settings()
-            return
-        compare3 = preset.startswith("Сравнение 3 окон")
         inputs = self._forecast_inputs()
         if inputs is None:
             self._set_status("Прогноз: мало данных.", emit_log=False)
             return
         t0, stamps, times, masses, pv, sv = inputs
+        cfg = self._forecast_cfg()
         axis_kind = self._forecast_axis_kind()
-        auto_skip = bool(getattr(self, "forecast_skip_var", tk.BooleanVar(value=True)).get())
-        t2 = min(t2_min * 60.0, times[-1])
-        if t2 <= 60.0:
-            self._set_status("Прогноз: опыт короче минуты.", emit_log=False)
+        auto_skip = bool(self.forecast_skip_var.get()) and not cfg.get("manual_t1")
+        t_start_s = 0.0 if auto_skip else max(0.0, cfg.get("t1_min", 0.0) * 60.0)
+        horizon = self._forecast_horizon_min(times)
+        t_end_s, idx = self._forecast_learn_end_s(times)
+        if horizon <= 0 or t_end_s <= t_start_s + 60.0:
+            self._set_status("Прогноз: горизонт/окно некорректны.", emit_log=False)
             return
-        fact = self._forecast_fact_arrays(t0, stamps, times, masses, axis_kind)
-        curves = []
-        info_lines = []
-        status_parts = []
-        boundary = None
-        if compare3:
-            windows = [("Обучение 30 мин", 30.0, "#C00000", ":"), ("Обучение 1 ч", 60.0, "#2E75B6", "--"),
-                       ("Обучение 2 ч", 120.0, "#ED7D31", "-")]
-            title = "Прогноз: сравнение 3 окон обучения"
-            for name, wmin, color, style in windows:
-                w_s = wmin * 60.0
-                if times[-1] < w_s * 0.9:
-                    status_parts.append("%s — опыт короче" % name)
-                    continue
-                fit = kinetics_fit.fit_kinetics(times, masses, max(0.0, w_s * 0), w_s, 1,
-                                                auto_skip=auto_skip, non_negative_b=True, pv=pv, sv=sv)
-                if not fit or fit.get("status") != 0:
-                    status_parts.append("%s — не сошлось" % name)
-                    continue
-                curves.append(self._forecast_curve_arrays(t0, stamps, times, masses, fit, horizon_min, axis_kind,
-                                                          0.0, w_s, name, color, style))
-                status_parts.append("%s: R²=%.4f RMSE=%.3f%%" % (name, fit["r2"], fit["rmse_pct"]))
-                if boundary is None:
-                    boundary = t0 + __import__("datetime").timedelta(seconds=w_s)
-            info_lines = status_parts
+        # факт
+        if axis_kind == "mass":
+            fact = (stamps, masses)
+        elif axis_kind == "dm":
+            m0f = masses[0]
+            fact = (stamps, [(m0f - m) / m0f * 100.0 if m0f else 0.0 for m in masses])
         else:
-            t1_s = t1_min * 60.0
-            fit = kinetics_fit.fit_kinetics(times, masses, t1_s, t2, model_id,
+            res = self.plotter._dtg_cache_result
+            if res and len(res.get("timestamps", [])) == len(stamps):
+                fact = (stamps, [float(v) for v in res["trend_values"]])
+            else:
+                from app.services.plot_series_helpers import cumulative_dtg_values
+                fact = (stamps, [float(v) for v in cumulative_dtg_values(stamps, masses, window_seconds=60.0, smooth=True)])
+        models = []
+        info = []
+        marks = []
+        t1_found = t_start_s
+        for key, enabled, name, color, style_train, style_pred, model_id in (
+            ("forecast_midilli", self.forecast_midilli_var.get(), "Мидилли", "#ED7D31", "-", "--", 1),
+            ("forecast_avrami", self.forecast_avrami_var.get(), "Аврами", "#4A90E2", "-", "-.", 0),
+        ):
+            if not enabled:
+                continue
+            fit = kinetics_fit.fit_kinetics(times, masses, t_start_s, t_end_s, model_id,
                                             auto_skip=auto_skip, non_negative_b=True, pv=pv, sv=sv)
             if not fit or fit.get("status") != 0:
-                self._set_status("Прогноз: подгонка не сошлась.", emit_log=False)
-                return
-            name = "Мидилли" if fit.get("model") == 1 else "Аврами"
-            t_fit = fit["t_start_s"]
-            # сплошная часть до конца обучения, штриховая после
-            from app.services import kinetics_fit as kf
-            from datetime import timedelta
-            solid = self._forecast_curve_arrays(t0, stamps, times, masses, fit, 0.0, axis_kind, t_fit, t2,
-                                                "Прогноз модели" if axis_kind == "mass" else "Модель", "#ED7D31", "-")
-            tail = self._forecast_curve_arrays(t0, stamps, times, masses, fit, horizon_min, axis_kind, t_fit, t2,
-                                               "", "#ED7D31", "--")
-            curves = [solid, tail]
-            boundary = t0 + timedelta(seconds=t2)
-            pred_end = kf.eval_curve(t_fit, times[-1] + horizon_min * 60.0, 2, fit["m0"], fit["a"], fit["k"], fit["n"], fit["b"])
-            info_lines = [
-                "%s | R²=%.4f | RMSE=%.3f%%" % (name, fit["r2"], fit["rmse_pct"]),
-                "A=%.2f%%  k=%.4f  n=%.2f  b=%.4f (%.2f %%/ч)" % (fit["a"], fit["k"], fit["n"], fit["b"], fit["b"] * 60.0),
-            ]
-            if pred_end:
-                info_lines.append("Прогноз до T_кон: масса %.2f г" % pred_end[1][-1])
-            title = "Прогноз (%s)" % name
-        axis_labels = {"mass": "Масса (г)", "dm": "Потеря Δm (%)", "dtg": "Гладкая DTG (%/мин)"}
+                info.append("%s: не сошлось" % name)
+                continue
+            t1_found = max(t1_found, fit.get("t_start_s", t_start_s))
+            ts, vals = self._fc_curve(t0, fit, fit["t_start_s"], t_end_s, horizon, axis_kind)
+            cut = sum(1 for x in ts if x <= t0 + timedelta(seconds=t_end_s))
+            segs = [(ts[: max(2, cut)], vals[: max(2, cut)], style_train), (ts[max(0, cut - 1):], vals[max(0, cut - 1):], style_pred)]
+            models.append({"key": key, "label": "Прогноз " + name, "color": color, "segments": segs})
+            end_val = vals[-1]
+            unit = {"mass": "г", "dm": "%", "dtg": "%/мин"}[axis_kind]
+            info.append("%s: A=%.2f%% k=%.4f n=%.2f b=%.3f%%/ч R²=%.4f | @T_кон=%.2f %s" % (
+                name, fit["a"], fit["k"], fit["n"], fit["b"] * 60.0, fit["r2"], end_val, unit))
+        if not models:
+            self._set_status("Прогноз: не удалось построить модель.", emit_log=False)
+            return
+        marks.append({"ts": t0 + timedelta(seconds=t_end_s),
+                      "label": "Обучение до %d мин" % int(round(t_end_s / 60.0)), "color": "#9AA5B1"})
+        if t1_found > 30.0:
+            marks.append({"ts": t0 + timedelta(seconds=t1_found),
+                          "label": "Старт модели: %.1f мин" % (t1_found / 60.0), "color": "#C7D2DA", "linestyle": ":"})
+        axis_labels = {"mass": "Масса (г)", "dm": "Потеря Δm (%)", "dtg": "DTG (%/мин)"}
+        x_max = t0 + timedelta(seconds=max(times[-1], t_end_s + horizon * 60.0))
+        x_max = x_max + (x_max - t0) * 0.03
         self.plotter._forecast = {
-            "title": title,
-            "axis_label": axis_labels[axis_kind],
-            "fact": fact,
-            "curves": curves,
-            "boundary": boundary,
-            "info": "\n".join(info_lines),
-            "timestamps": curves[0]["ts"] if curves else [],
-            "dtg": [],
+            "title": "Прогноз (обучение до %d мин, горизонт +%d мин)" % (int(round(t_end_s / 60.0)), int(horizon)),
+            "axis_label": axis_labels[axis_kind], "fact": fact, "models": models, "marks": marks,
+            "info": "\n".join(info), "x_min": t0, "x_max": x_max, "timestamps": [], "dtg": [],
         }
         self.plotter._view_mode = LivePlotter.VIEW_FORECAST
         self.plotter._request_view_render()
-        self.forecast_label.configure(text=" | ".join(status_parts[:2]) if compare3 else info_lines[0])
+        self.forecast_label.configure(text="; ".join(info)[:240])
+        hint = self.FORECAST_HINTS.get(idx, "")
+        self.forecast_label.configure(text="; ".join(info)[:160] + (("  |  " + hint) if hint else ""))
         self.forecast_panel.grid()
-        self._forecast_last = {"fit": None, "info": info_lines}
         self._update_plot_mode_buttons()
         self._refresh_plot_legend()
         self._set_status("Прогноз построен.", emit_log=False)
@@ -5891,7 +5875,7 @@ class LabForgeApp(tk.Tk):
         return "Выраженный линейный хвост (>1 %/ч) — возможна негерметичность / окисление."
 
     def open_forecast_settings(self) -> None:
-        cfg = self._forecast_state()
+        cfg = self._forecast_cfg()
         window = tk.Toplevel(self)
         window.title("Настройки прогноза")
         window.transient(self)
@@ -5899,103 +5883,105 @@ class LabForgeApp(tk.Tk):
         outer = ttk.Frame(window, style="App.TFrame", padding=self._pad(14, 14))
         outer.pack(fill="both", expand=True)
         ttk.Label(outer, text="Кинетический прогноз (Аврами / Мидилли)", style="CardTitle.TLabel").pack(anchor="w")
-        win_var = tk.StringVar(value=str(cfg["window_min"]))
-        hor_var = tk.StringVar(value=str(cfg["horizon_min"]))
-        mod_var = tk.StringVar(value={0: "Аврами (плато)", 1: "Мидилли (с хвостом)", 2: "Авто"}.get(cfg["model"], "Авто"))
-        skip_var = tk.BooleanVar(value=True)
-        nonneg_var = tk.BooleanVar(value=True)
+
+        learn_var = tk.StringVar(value=self.forecast_preset_var.get())
+        horizon_var = tk.StringVar(value=self.forecast_horizon_var.get() or "+2 ч")
+        axis_var = tk.StringVar(value=self.forecast_axis_var.get())
+        mid_var = tk.BooleanVar(value=bool(self.forecast_midilli_var.get()))
+        avr_var = tk.BooleanVar(value=bool(self.forecast_avrami_var.get()))
+        start_mode = tk.StringVar(value="manual" if cfg.get("manual_t1") else "auto")
+        t1_var = tk.StringVar(value=str(cfg.get("t1_min", 0.0)))
+        custom_var = tk.StringVar(value=str(cfg.get("custom_end_min") or "120"))
+        hint = ttk.Label(outer, text=self.FORECAST_HINTS.get(0, ""), style="CardText.TLabel", wraplength=640, justify="left")
         form = ttk.Frame(outer, style="Card.TFrame", padding=self._pad(10, 10))
         form.pack(fill="x", pady=(self._pad_y(8), 0))
-        rows = [
-            ("Модель:", ttk.Combobox(form, textvariable=mod_var, values=["Авто", "Аврами (плато)", "Мидилли (с хвостом)"], state="readonly", width=22)),
-            ("Окно обучения, мин:", ttk.Entry(form, textvariable=win_var, width=10)),
-            ("Прогноз до T_кон, мин:", ttk.Entry(form, textvariable=hor_var, width=10)),
-        ]
-        for i, (label, widget) in enumerate(rows):
-            ttk.Label(form, text=label, style="CardText.TLabel").grid(row=i, column=0, sticky="w", pady=2)
-            widget.grid(row=i, column=1, sticky="w", padx=(self._pad_x(8), 0), pady=2)
-        ttk.Checkbutton(form, text="Авто-пропуск холодного старта (Δm ≥ 0.1% или PV ≥ SV − 5 °C)", variable=skip_var,
-                        style="Card.TCheckbutton").grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        ttk.Checkbutton(form, text="Ограничить хвост b ≥ 0", variable=nonneg_var,
-                        style="Card.TCheckbutton").grid(row=4, column=0, columnspan=2, sticky="w")
-        diag = ttk.Label(outer, text="", style="CardText.TLabel", justify="left")
-        diag.pack(anchor="w", pady=(self._pad_y(8), 0))
+
+        def add_row(r, label, widget):
+            ttk.Label(form, text=label, style="CardText.TLabel").grid(row=r, column=0, sticky="w", pady=2)
+            widget.grid(row=r, column=1, sticky="w", padx=(self._pad_x(8), 0), pady=2)
+
+        palette = self.theme_manager.palette
+
+        def _mk_entry(master, var, width):
+            return tk.Entry(
+                master, textvariable=var, width=width,
+                bg=palette.card_alt_bg, fg=palette.text,
+                insertbackground=palette.text,
+                relief="flat", highlightthickness=1,
+                highlightbackground=palette.border, highlightcolor=palette.accent,
+                disabledbackground=palette.app_bg, disabledforeground="#5A6672",
+            )
+
+        learn_box = ttk.Combobox(form, textvariable=learn_var, values=self.FORECAST_LEARN, state="readonly", width=26)
+        add_row(0, "Участок обучения:", learn_box)
+        t2_label = ttk.Label(form, text="Обучать до t₂, мин:", style="CardText.TLabel")
+        t2_label.grid(row=1, column=0, sticky="w", pady=2)
+        custom_entry = _mk_entry(form, custom_var, 8)
+        custom_entry.grid(row=1, column=1, sticky="w", padx=(self._pad_x(8), 0), pady=2)
+        add_row(2, "Горизонт прогноза:", ttk.Combobox(form, textvariable=horizon_var, values=self.FORECAST_HORIZON, state="readonly", width=10))
+        add_row(3, "Ось графика:", ttk.Combobox(form, textvariable=axis_var, values=["Масса (г)", "Потеря Δm (%)", "DTG (%/мин)"], state="readonly", width=16))
+        models_row = ttk.Frame(form, style="Card.TFrame")
+        ttk.Checkbutton(models_row, text="Мидилли", variable=mid_var, style="Card.TCheckbutton").pack(side="left", padx=(0, 10))
+        ttk.Checkbutton(models_row, text="Аврами", variable=avr_var, style="Card.TCheckbutton").pack(side="left")
+        add_row(4, "Модели:", models_row)
+        start_row = ttk.Frame(form, style="Card.TFrame")
+        ttk.Radiobutton(start_row, text="Авто (пропуск холодного старта)", value="auto", variable=start_mode, style="Card.TRadiobutton").pack(side="left", padx=(0, 10))
+        ttk.Radiobutton(start_row, text="Вручную, t₁ (мин):", value="manual", variable=start_mode, style="Card.TRadiobutton").pack(side="left")
+        t1_entry = _mk_entry(start_row, t1_var, 6)
+        t1_entry.pack(side="left", padx=(4, 0))
+        add_row(5, "Старт модели:", start_row)
+        hint.pack(anchor="w", pady=(self._pad_y(8), 0))
+
+        def _sync_forecast_modal_states(*_args):
+            """Поле t₂ активно только для «Свой диапазон», поле t₁ — только для «Вручную»."""
+            is_custom = str(learn_var.get()).startswith("Свой")
+            custom_entry.configure(state="normal" if is_custom else "disabled")
+            t2_label.configure(foreground=palette.text if is_custom else palette.subtext)
+            manual = str(start_mode.get()) == "manual"
+            t1_entry.configure(state="normal" if manual else "disabled")
+
+        def on_learn(_e=None):
+            i = self.FORECAST_LEARN.index(learn_var.get()) if learn_var.get() in self.FORECAST_LEARN else 0
+            hint.configure(text=self.FORECAST_HINTS.get(i, ""))
+            _sync_forecast_modal_states()
+
+        learn_box.bind("<<ComboboxSelected>>", on_learn)
+        for rb in start_row.winfo_children():
+            if isinstance(rb, ttk.Radiobutton):
+                rb.configure(command=_sync_forecast_modal_states)
+        try:
+            learn_var.trace_add("write", lambda *a: _sync_forecast_modal_states())
+            start_mode.trace_add("write", lambda *a: _sync_forecast_modal_states())
+        except Exception:
+            learn_var.trace("w", lambda *a: _sync_forecast_modal_states())
+            start_mode.trace("w", lambda *a: _sync_forecast_modal_states())
+        on_learn()
+        _sync_forecast_modal_states()
 
         def apply() -> None:
+            self.forecast_preset_var.set(learn_var.get())
+            self.forecast_horizon_var.set(horizon_var.get())
+            self.forecast_axis_var.set(axis_var.get())
+            self.forecast_midilli_var.set(bool(mid_var.get()))
+            self.forecast_avrami_var.set(bool(avr_var.get()))
+            cfg["manual_t1"] = start_mode.get() == "manual"
             try:
-                cfg["window_min"] = max(0.0, float(win_var.get().replace(",", ".")))
-                cfg["horizon_min"] = max(1.0, float(hor_var.get().replace(",", ".")))
+                cfg["t1_min"] = max(0.0, float(t1_var.get().replace(",", ".")))
+                custom = float(custom_var.get().replace(",", "."))
+                cfg["custom_end_min"] = custom if learn_var.get().startswith("Свой") else None
             except ValueError:
-                messagebox.showerror("Прогноз", "Введите числа в минутах.", parent=window)
-                return
-            cfg["model"] = {"Аврами (плато)": 0, "Мидилли (с хвостом)": 1, "Авто": 2}.get(mod_var.get(), 2)
-            # применить через пресет «Свой диапазон» -> собираем вручную
-            self.forecast_preset_var.set(self.FORECAST_PRESETS[4][0])
-            self._forecast_cfg = cfg
-            self._forecast_custom = (cfg["model"], cfg["window_min"], cfg["horizon_min"])
-            window.destroy()
-            self.run_forecast_custom()
-
-        def try_preview() -> None:
-            try:
-                w = float(win_var.get().replace(",", "."))
-                from app.services import kinetics_fit
-                inputs = self._forecast_inputs()
-                if inputs is None:
-                    return
-                _, _, times, masses, pv, sv = inputs
-                fit = kinetics_fit.fit_kinetics(times, masses, 0.0, min(w * 60.0, times[-1]), 2,
-                                                auto_skip=skip_var.get(), non_negative_b=nonneg_var.get(), pv=pv, sv=sv)
-                if fit and fit.get("status") == 0:
-                    diag.configure(text="A=%.2f k=%.4f n=%.2f b=%.4f\nR²=%.4f RMSE=%.3f%%\n%s" % (
-                        fit["a"], fit["k"], fit["n"], fit["b"], fit["r2"], fit["rmse_pct"],
-                        self._forecast_diagnostic(fit["b"])))
-            except Exception:
                 pass
+            window.destroy()
+            self.run_forecast()
 
         buttons = ttk.Frame(outer, style="Card.TFrame")
         buttons.pack(fill="x", pady=(self._pad_y(10), 0))
         ttk.Button(buttons, text="Применить", style="Accent.TButton", command=apply).pack(side="left")
-        ttk.Button(buttons, text="Проверить", style="Soft.TButton", command=try_preview).pack(side="left", padx=(6, 0))
         ttk.Button(buttons, text="Закрыть", command=window.destroy).pack(side="right")
 
-    def run_forecast_custom(self) -> None:
-        from app.services import kinetics_fit
-        from app.services.plotter import LivePlotter
-        from datetime import timedelta
-        model, wmin, hmin = getattr(self, "_forecast_custom", (2, 120.0, 540.0))
-        inputs = self._forecast_inputs()
-        if inputs is None:
-            return
-        t0, stamps, times, masses, pv, sv = inputs
-        axis_kind = self._forecast_axis_kind()
-        t2 = min(wmin * 60.0, times[-1])
-        fit = kinetics_fit.fit_kinetics(times, masses, 0.0, t2, model, auto_skip=True, non_negative_b=True, pv=pv, sv=sv)
-        if not fit or fit.get("status") != 0:
-            self._set_status("Прогноз: подгонка не сошлась.", emit_log=False)
-            return
-        name = "Мидилли" if fit.get("model") == 1 else "Аврами"
-        fact = self._forecast_fact_arrays(t0, stamps, times, masses, axis_kind)
-        solid = self._forecast_curve_arrays(t0, stamps, times, masses, fit, 0.0, axis_kind, 0.0, t2, "Прогноз модели", "#ED7D31", "-")
-        tail = self._forecast_curve_arrays(t0, stamps, times, masses, fit, hmin, axis_kind, 0.0, t2, "", "#ED7D31", "--")
-        axis_labels = {"mass": "Масса (г)", "dm": "Потеря Δm (%)", "dtg": "Гладкая DTG (%/мин)"}
-        info = "%s | R²=%.4f | RMSE=%.3f%%\nA=%.2f%% k=%.4f n=%.2f b=%.4f" % (
-            name, fit["r2"], fit["rmse_pct"], fit["a"], fit["k"], fit["n"], fit["b"])
-        self.plotter._forecast = {
-            "title": "Прогноз (%s)" % name, "axis_label": axis_labels[axis_kind], "fact": fact,
-            "curves": [solid, tail], "boundary": t0 + timedelta(seconds=t2), "info": info,
-            "timestamps": tail["ts"], "dtg": [],
-        }
-        self.plotter._view_mode = LivePlotter.VIEW_FORECAST
-        self.plotter._request_view_render()
-        self.forecast_label.configure(text="%s | R²=%.4f | b=%.2f %%/ч | %s" % (
-            name, fit["r2"], fit["b"] * 60.0, self._forecast_diagnostic(fit["b"])))
-        self.forecast_panel.grid()
-        self._update_plot_mode_buttons()
-        self._refresh_plot_legend()
-
     def open_forecast_compare(self) -> None:
-        self.forecast_preset_var.set(self.FORECAST_PRESETS[3][0])
+        self.forecast_avrami_var.set(True)
+        self.forecast_midilli_var.set(True)
         self.run_forecast()
 
     def open_dtg_settings_menu(self) -> None:
