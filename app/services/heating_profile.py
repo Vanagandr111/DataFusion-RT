@@ -359,3 +359,25 @@ def _compress_breakpoints(indices: list[int], *, min_gap: int) -> list[int]:
     if len(cleaned) == 1:
         cleaned.append(cleaned[0])
     return cleaned
+# >>> rust-anything: services-rs is on. `rust-anything disable ../../rust/services-rs` removes this block.
+def _rust_anything_services_rs():
+    import importlib, os, sys
+    mode = os.environ.get("RUST_ANYTHING_MODE")
+    if mode == "old" or os.environ.get("RUST_ANYTHING_UNIT_SERVICES") == "original":
+        return
+    at = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../rust/services-rs/python"))
+    sys.path.insert(0, at)
+    try:
+        native = importlib.import_module("services_rs")
+    except ImportError:
+        if mode == "new":
+            raise
+        return
+    finally:
+        sys.path.remove(at)
+    globals().update({name: getattr(native, name) for name in ["build_heating_profile", "summarize_furnace_profile"]})
+
+
+_rust_anything_services_rs()
+del _rust_anything_services_rs
+# <<< rust-anything: services-rs

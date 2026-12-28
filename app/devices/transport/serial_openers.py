@@ -5,9 +5,17 @@ import serial
 from app.models import FurnaceConfig, ScaleConfig
 
 
-def open_scale_serial(config: ScaleConfig) -> serial.Serial:
+def open_scale_serial(
+    config: ScaleConfig, *, port_override: str | None = None
+) -> serial.Serial:
+    """Открыть порт весов.
+
+    port_override позволяет подключиться к тому же USB-устройству,
+    если после сбоя Windows присвоила ему другой номер COM.
+    """
+    port_name = (port_override or config.port).strip()
     return serial.Serial(
-        port=config.port,
+        port=port_name,
         baudrate=config.baudrate,
         bytesize=serial.EIGHTBITS,
         parity=serial.PARITY_NONE,

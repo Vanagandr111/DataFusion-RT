@@ -1,0 +1,287 @@
+16:55:21 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:21 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:24 | WARNING | Весы не вернули распознаваемый ответ после команды 'P'
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr 90, Qty 3, Request=True, Response=False
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr None, Qty None, Request=False, Response=True
+16:55:24 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [187, 0, 96]
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 21, Qty 3, Request=True, Response=False
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:24 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [12, 1, 2]
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 86, Qty 3, Request=True, Response=False
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:24 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [0, 0, 1]
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 6, Qty 3, Request=True, Response=False
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:24 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr 90, Qty 3, Request=True, Response=False
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr None, Qty None, Request=False, Response=True
+16:55:24 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [186, 0, 96]
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 21, Qty 3, Request=True, Response=False
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:24 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [12, 1, 2]
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 86, Qty 3, Request=True, Response=False
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:24 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [0, 0, 1]
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 6, Qty 3, Request=True, Response=False
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:24 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr 90, Qty 3, Request=True, Response=False
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr None, Qty None, Request=False, Response=True
+16:55:24 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [187, 0, 96]
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 21, Qty 3, Request=True, Response=False
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:24 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [12, 1, 2]
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 86, Qty 3, Request=True, Response=False
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:24 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [0, 0, 1]
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 6, Qty 3, Request=True, Response=False
+16:55:24 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:24 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:27 | WARNING | Весы не вернули распознаваемый ответ после команды 'P'
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr 90, Qty 3, Request=True, Response=False
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr None, Qty None, Request=False, Response=True
+16:55:27 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [187, 0, 96]
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 21, Qty 3, Request=True, Response=False
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:27 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [12, 1, 2]
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 86, Qty 3, Request=True, Response=False
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:27 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [0, 0, 1]
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 6, Qty 3, Request=True, Response=False
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:27 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr 90, Qty 3, Request=True, Response=False
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr None, Qty None, Request=False, Response=True
+16:55:27 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [186, 0, 96]
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 21, Qty 3, Request=True, Response=False
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:27 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [12, 1, 2]
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 86, Qty 3, Request=True, Response=False
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:27 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [0, 0, 1]
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 6, Qty 3, Request=True, Response=False
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:27 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr 90, Qty 3, Request=True, Response=False
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr None, Qty None, Request=False, Response=True
+16:55:27 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [186, 0, 96]
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 21, Qty 3, Request=True, Response=False
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:27 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [12, 1, 2]
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 86, Qty 3, Request=True, Response=False
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:27 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [0, 0, 1]
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 6, Qty 3, Request=True, Response=False
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:27 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr 90, Qty 3, Request=True, Response=False
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr None, Qty None, Request=False, Response=True
+16:55:27 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [187, 0, 96]
+16:55:27 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 21, Qty 3, Request=True, Response=False
+16:55:29 | INFO | [RAW SCALE] '+            d'
+16:55:29 | WARNING | Не удалось распознать строку веса #1: '+            d'
+16:55:29 | INFO | [RAW SCALE] '+            d'
+16:55:29 | WARNING | Не удалось распознать строку веса #2: '+            d'
+16:55:29 | WARNING | Весы не вернули распознаваемый ответ после команды 'P'
+16:55:29 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:29 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [12, 1, 2]
+16:55:29 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 86, Qty 3, Request=True, Response=False
+16:55:29 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:29 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [0, 0, 1]
+16:55:29 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 6, Qty 3, Request=True, Response=False
+16:55:29 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:29 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:29 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr 90, Qty 3, Request=True, Response=False
+16:55:29 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr None, Qty None, Request=False, Response=True
+16:55:29 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [187, 0, 96]
+16:55:29 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 21, Qty 3, Request=True, Response=False
+16:55:29 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:29 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [12, 1, 2]
+16:55:29 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 86, Qty 3, Request=True, Response=False
+16:55:29 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:29 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [0, 0, 1]
+16:55:29 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 6, Qty 3, Request=True, Response=False
+16:55:29 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:29 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:30 | INFO | [RAW SCALE] '+            d'
+16:55:30 | WARNING | Не удалось распознать строку веса #3: '+            d'
+16:55:30 | INFO | [RAW SCALE] '+       0.000 d'
+16:55:30 | INFO | Весы на связи (COM: COM6).
+16:55:30 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr 90, Qty 3, Request=True, Response=False
+16:55:30 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr None, Qty None, Request=False, Response=True
+16:55:30 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [187, 0, 96]
+16:55:30 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 21, Qty 3, Request=True, Response=False
+16:55:30 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:30 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [12, 1, 2]
+16:55:30 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 86, Qty 3, Request=True, Response=False
+16:55:30 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:30 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [0, 0, 1]
+16:55:30 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 6, Qty 3, Request=True, Response=False
+16:55:30 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:30 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:31 | INFO | [RAW SCALE] '+       0.000 d'
+16:55:31 | INFO | [RAW SCALE] '+       0.000 d'
+16:55:31 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr 90, Qty 3, Request=True, Response=False
+16:55:31 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr None, Qty None, Request=False, Response=True
+16:55:31 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [187, 0, 96]
+16:55:31 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 21, Qty 3, Request=True, Response=False
+16:55:31 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:31 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [12, 1, 2]
+16:55:31 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 86, Qty 3, Request=True, Response=False
+16:55:31 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:31 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [0, 0, 1]
+16:55:31 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 6, Qty 3, Request=True, Response=False
+16:55:31 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:31 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:32 | INFO | [RAW SCALE] '+       0.000 d'
+16:55:32 | INFO | [RAW SCALE] '+       0.000 d'
+16:55:32 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr 90, Qty 3, Request=True, Response=False
+16:55:32 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr None, Qty None, Request=False, Response=True
+16:55:32 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [187, 0, 96]
+16:55:32 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 21, Qty 3, Request=True, Response=False
+16:55:32 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:32 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [12, 1, 2]
+16:55:32 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 86, Qty 3, Request=True, Response=False
+16:55:32 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:32 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [0, 0, 1]
+16:55:32 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 6, Qty 3, Request=True, Response=False
+16:55:32 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:32 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:33 | INFO | [RAW SCALE] '+       0.000 d'
+16:55:33 | INFO | [RAW SCALE] '+       0.000 d'
+16:55:33 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr 90, Qty 3, Request=True, Response=False
+16:55:33 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr None, Qty None, Request=False, Response=True
+16:55:33 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [186, 0, 96]
+16:55:33 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 21, Qty 3, Request=True, Response=False
+16:55:33 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:33 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [12, 1, 2]
+16:55:33 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 86, Qty 3, Request=True, Response=False
+16:55:33 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:33 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [0, 0, 1]
+16:55:33 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 6, Qty 3, Request=True, Response=False
+16:55:33 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:33 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:34 | INFO | [RAW SCALE] '+       0.000 d'
+16:55:34 | INFO | [RAW SCALE] '+       0.000 d'
+16:55:35 | INFO | [RAW SCALE] '+     >DD  4 d'
+16:55:35 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr 90, Qty 3, Request=True, Response=False
+16:55:35 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr None, Qty None, Request=False, Response=True
+16:55:35 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [187, 0, 96]
+16:55:35 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 21, Qty 3, Request=True, Response=False
+16:55:35 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:35 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [12, 1, 2]
+16:55:35 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 86, Qty 3, Request=True, Response=False
+16:55:35 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:35 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [0, 0, 1]
+16:55:35 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 6, Qty 3, Request=True, Response=False
+16:55:35 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:35 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:35 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr 90, Qty 3, Request=True, Response=False
+16:55:35 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr None, Qty None, Request=False, Response=True
+16:55:35 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [187, 0, 96]
+16:55:35 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 21, Qty 3, Request=True, Response=False
+16:55:35 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:35 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [12, 1, 2]
+16:55:35 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 86, Qty 3, Request=True, Response=False
+16:55:35 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:35 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [0, 0, 1]
+16:55:35 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 6, Qty 3, Request=True, Response=False
+16:55:35 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:35 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:35 | INFO | [RAW SCALE] '+       0.000 d'
+16:55:36 | INFO | [RAW SCALE] '+       0.000 d'
+16:55:36 | INFO | [RAW SCALE] '+       0.000 d'
+16:55:36 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr 90, Qty 3, Request=True, Response=False
+16:55:36 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr None, Qty None, Request=False, Response=True
+16:55:36 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [187, 0, 96]
+16:55:36 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 21, Qty 3, Request=True, Response=False
+16:55:36 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:36 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [12, 1, 2]
+16:55:36 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 86, Qty 3, Request=True, Response=False
+16:55:36 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:36 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [0, 0, 1]
+16:55:36 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 6, Qty 3, Request=True, Response=False
+16:55:36 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:36 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:37 | INFO | [RAW SCALE] '+       0.000 d'
+16:55:37 | INFO | [RAW SCALE] '+       0.000 d'
+16:55:37 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr 90, Qty 3, Request=True, Response=False
+16:55:37 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr None, Qty None, Request=False, Response=True
+16:55:37 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [187, 0, 96]
+16:55:37 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 21, Qty 3, Request=True, Response=False
+16:55:37 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:37 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [12, 1, 2]
+16:55:37 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 86, Qty 3, Request=True, Response=False
+16:55:37 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:37 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [0, 0, 1]
+16:55:37 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 6, Qty 3, Request=True, Response=False
+16:55:37 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:37 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:38 | INFO | [RAW SCALE] '+       0.000 d'
+16:55:38 | INFO | [RAW SCALE] '+       0.000 d'
+16:55:38 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr 90, Qty 3, Request=True, Response=False
+16:55:38 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr None, Qty None, Request=False, Response=True
+16:55:38 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [187, 0, 96]
+16:55:38 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 21, Qty 3, Request=True, Response=False
+16:55:38 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:38 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [12, 1, 2]
+16:55:38 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 86, Qty 3, Request=True, Response=False
+16:55:38 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:38 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [0, 0, 1]
+16:55:38 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 6, Qty 3, Request=True, Response=False
+16:55:38 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:38 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:39 | INFO | [RAW SCALE] '+       0.000 d'
+16:55:39 | INFO | [RAW SCALE] '+       0.000 d'
+16:55:39 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr 90, Qty 3, Request=True, Response=False
+16:55:39 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 4, Addr None, Qty None, Request=False, Response=True
+16:55:39 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [187, 0, 96]
+16:55:39 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 21, Qty 3, Request=True, Response=False
+16:55:39 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:39 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [12, 1, 2]
+16:55:39 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 86, Qty 3, Request=True, Response=False
+16:55:39 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:39 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [0, 0, 1]
+16:55:39 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr 6, Qty 3, Request=True, Response=False
+16:55:39 | INFO | [RAW MODBUS PASSIVE] Slave 1, Func 3, Addr None, Qty None, Request=False, Response=True
+16:55:39 | INFO | [RAW MODBUS PASSIVE REGISTERS] Slave 1: [3, 4200, 10]
+16:55:39 | INFO | Acquisition stopped.
+16:55:39 | INFO | Измерение остановлено.
+16:55:39 | INFO | Сессия автосохранена: autosave_20260512_005.json
+16:55:39 | INFO | Сессия автосохранена: autosave_20260512_005.json
+16:55:43 | INFO | График и таблица очищены.
+16:55:52 | INFO | Подключение к весам открыто на COM9
+16:55:52 | INFO | Пассивное прослушивание печи открыто на COM6
+16:55:52 | INFO | Acquisition started.
+16:55:52 | INFO | Измерение запущено.
+16:55:53 | WARNING | Порт весов COM9 получает бинарный/Modbus-поток, а не текстовый ответ весов. Проверьте назначение COM-порта: возможно выбран порт печи или общий RS-485 канал. Фрагмент #1: '\x01\x04\x00Z\x00\x03\x18\x01\x04\x06\x00\x00\x01`\x0c\x01\x03\x00\x15\x00\x03\x14\x0f\x01\x03\x06\x00\x00\x00\x01\x00\x02t\x01\x03\x00V\x00\x03\x01\x03\x06\x00\x01\x00\x00\x00\x01u\x01\x03\x00\x06\x00\x03\x01\x03\x06\x00\x03\x10h\x00'
+16:55:53 | WARNING | Порт весов COM9 получает бинарный/Modbus-поток, а не текстовый ответ весов. Проверьте назначение COM-порта: возможно выбран порт печи или общий RS-485 канал. Фрагмент #2: '\x01\x04\x00Z\x00\x03\x18\x01\x04\x06\x00\x00\x01`\x0c\x01\x03\x00\x15\x00\x03\x14\x0f\x01\x03\x06\x00\x00\x00\x01\x00\x02t\x01\x03\x00V\x00\x03\x01\x03\x06\x00\x01\x00\x00\x00\x01u\x01\x03\x00\x06\x00\x03\x01\x03\x06\x00\x03\x10h\x00'
+16:55:54 | WARNING | Порт весов COM9 получает бинарный/Modbus-поток, а не текстовый ответ весов. Проверьте назначение COM-порта: возможно выбран порт печи или общий RS-485 канал. Фрагмент #3: '`n\x01\x04\x00Z\x00\x03\x18\x01\x04\x06\x00\x00\x01`$\x01\x03\x00\x15\x00\x03\x14\x0f\x01\x03\x06\x00\x00\x00\x01\x00\x02t\x01\x03\x00V\x00\x03\x01\x03\x06\x00\x01\x00\x00\x00\x01u\x01\x03\x00\x06\x00\x03\x01\x03\x06\x00\x03\x10h\x00'
+16:55:55 | WARNING | Весы не вернули распознаваемый ответ после команды 'P'
+16:55:56 | INFO | Сессия автосохранена: autosave_20260512_005.json
+16:55:57 | INFO | Весы на связи (COM: COM9).
+16:56:00 | WARNING | Весы не вернули распознаваемый ответ после команды 'P'
+16:56:03 | WARNING | Порт весов COM9 получает бинарный/Modbus-поток, а не текстовый ответ весов. Проверьте назначение COM-порта: возможно выбран порт печи или общий RS-485 канал. Фрагмент #20: '`n\x01\x04\x00Z\x00\x03\x18\x01\x04\x06\x00\x00\x06`9\x01\x03\x00\x15\x00\x03\x14\x0f\x01\x03\x06\x00\x00\x00\x01\x00\x02t\x01\x03\x00V\x00\x03\x01\x03\x06\x00\x02\x00\x00\x00\x01u\x01\x03\x00\x06\x00\x03\x01\x03\x06\x00\x03\x10h\x00'
+16:56:10 | WARNING | Весы не вернули распознаваемый ответ после команды 'P'
+16:56:13 | WARNING | Весы не вернули распознаваемый ответ после команды 'P'
+16:56:14 | WARNING | Порт весов COM9 получает бинарный/Modbus-поток, а не текстовый ответ весов. Проверьте назначение COM-порта: возможно выбран порт печи или общий RS-485 канал. Фрагмент #40: '\x01\x04\x00Z\x00\x03\x18\x01\x04\x06\x00\x00\r`q\x01\x03\x00\x15\x00\x03\x14\x0f\x01\x03\x06\x00\x00\x00\x01\x00\x02t\x01\x03\x00V\x00\x03\x01\x03\x06\x00\x02\x00\x00\x00\x01u\x01\x03\x00\x06\x00\x03\x01\x03\x06\x00\x03\x10h\x00'
+16:56:16 | WARNING | Весы не вернули распознаваемый ответ после команды 'P'
+16:56:16 | WARNING | Связь с весами потеряна.
+16:56:19 | INFO | Весы на связи (COM: COM9).
+16:56:22 | WARNING | Весы не вернули распознаваемый ответ после команды 'P'
+16:56:23 | WARNING | Порт весов COM9 получает бинарный/Modbus-поток, а не текстовый ответ весов. Проверьте назначение COM-порта: возможно выбран порт печи или общий RS-485 канал. Фрагмент #60: '\x01\x06\x00\x00\x00\x01H'
+16:56:23 | WARNING | Весы не вернули распознаваемый ответ после команды 'P'
+16:56:26 | WARNING | Весы не вернули распознаваемый ответ после команды 'P'
+16:56:29 | WARNING | Весы не вернули распознаваемый ответ после команды 'P'
+16:56:29 | WARNING | Связь с весами потеряна.
+16:56:32 | WARNING | Весы не вернули распознаваемый ответ после команды 'P'
+16:56:33 | WARNING | Порт весов COM9 получает бинарный/Modbus-поток, а не текстовый ответ весов. Проверьте назначение COM-порта: возможно выбран порт печи или общий RS-485 канал. Фрагмент #80: '\x01\x04\x00Z\x00\x03\x18\x01\x04\x06\x00\x00\x00\x00``\x01\x03\x00\x15\x00\x03\x14\x0f\x01\x03\x06\x00\x0c\x00\x01\x00\x02u\x01\x03\x00V\x00\x03\x01\x03\x06\x00\x00\x00\x00\x00\x01\x01\x03\x00\x06\x00\x03\x01\x03\x06\x00\x03\x10h\x00'
+16:56:35 | WARNING | Весы не вернули распознаваемый ответ после команды 'P'
+16:56:38 | WARNING | Весы не вернули распознаваемый ответ после команды 'P'
+16:56:41 | WARNING | Весы не вернули распознаваемый ответ после команды 'P'
+16:56:42 | INFO | Весы на связи (COM: COM9).
+16:56:44 | WARNING | Порт весов COM9 получает бинарный/Modbus-поток, а не текстовый ответ весов. Проверьте назначение COM-порта: возможно выбран порт печи или общий RS-485 канал. Фрагмент #100: '\x01\x04\x00Z\x00\x03\x18\x01\x04\x06\x00\x00\x00\x00`1`\x01\x03\x00\x15\x00\x03\x14\x0f\x01\x03\x06\x00\x0c\x00\x01\x00\x02u\x01\x03\x00V\x00\x03\x01\x03\x06\x00\x00\x00\x00\x00\x01\x01\x03\x00\x06\x00\x03\x01\x03\x06\x00\x03\x10h\x00'
+16:56:50 | INFO | Acquisition stopped.
+16:56:50 | INFO | Измерение остановлено.
+16:56:50 | INFO | Сессия автосохранена: autosave_20260512_005.json
+16:56:50 | INFO | Сессия автосохранена: autosave_20260512_005.json

@@ -105,3 +105,4 @@ app:
   dtg_show_zones: true
   dtg_show_significant_peaks: true
   dtg_show_main_events: true
+  dtg_show_loading_dialog: true

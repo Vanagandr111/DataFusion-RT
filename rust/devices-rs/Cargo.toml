@@ -1,0 +1,17 @@
+[package]
+name = "devices-rs"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "devices_rs"
+path = "src/lib.rs"
+
+[dependencies]
+regex = "1"
+serialport = "4.10.1"
+
+[profile.release]
+opt-level = 3
+lto = true
+panic = "abort"

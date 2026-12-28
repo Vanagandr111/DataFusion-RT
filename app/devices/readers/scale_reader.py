@@ -10,6 +10,11 @@ from app.devices.runtime.simulated_values import simulated_scale_mass
 from app.devices.transport.serial_openers import open_scale_serial
 from app.models import ScaleConfig
 from app.utils.parsers import parse_mass_line, sanitize_ascii_line
+from app.utils.serial_tools import (
+    find_ports_with_signature,
+    list_available_ports,
+    usb_signature_from_hwid,
+)
 
 
 class ScaleReader:
@@ -36,6 +41,14 @@ class ScaleReader:
         self._io_lock = threading.RLock()
         self._mass_buffer: list[float] = []
         self._buffer_size: int = 5
+        # Устойчивое переподключение после USB-сбоя:
+        # запоминаем USB-подпись (VID:PID) весов и ищем устройство заново,
+        # если после обрыва Windows выдало ему другой номер COM.
+        self._effective_port: str = str(self.config.port).strip()
+        self._usb_signature: str | None = None
+        self._connect_failures: int = 0
+        self._last_failure_reason: str = ""
+        self._disconnected: bool = False
 
         if self.config.enabled and not self.test_mode:
             self.connect()
@@ -46,20 +59,126 @@ class ScaleReader:
 
         self.close()
 
-        try:
-            self._serial = open_scale_serial(self.config)
-            self._next_connect_attempt_at = 0.0
-            self._unparsed_line_count = 0
-            self._binary_stream_count = 0
-            self.logger.info("Подключение к весам открыто на %s", self.config.port)
+        # Сначала настроенный порт (после переподключения USB Windows обычно
+        # возвращает прежний номер), затем запомненный «переехавший» и
+        # кандидаты с той же USB-подписью (VID:PID).
+        ports_to_try: list[str] = []
+        for candidate_port in (self.config.port.strip(), self._effective_port):
+            if candidate_port and candidate_port not in ports_to_try:
+                ports_to_try.append(candidate_port)
+        if self._usb_signature:
+            for candidate in find_ports_with_signature(
+                self._usb_signature, exclude=self._effective_port
+            ):
+                if candidate.device not in ports_to_try:
+                    ports_to_try.append(candidate.device)
+
+        last_error: Exception | None = None
+        for port_name in ports_to_try:
+            try:
+                self._serial = open_scale_serial(self.config, port_override=port_name)
+            except (serial.SerialException, OSError) as exc:
+                last_error = exc
+                self._serial = None
+                continue
+            self._register_successful_connection(port_name)
             return True
-        except serial.SerialException as exc:
+
+        self._serial = None
+        self._schedule_connect_retry(last_error)
+        return False
+
+    def _register_successful_connection(self, port_name: str) -> None:
+        if port_name != self._effective_port:
             self.logger.warning(
-                "Не удалось открыть порт весов %s: %s", self.config.port, exc
+                "Весы обнаружились заново на %s (USB-подпись %s) — переключаюсь с %s.",
+                port_name,
+                self._usb_signature or "неизвестна",
+                self._effective_port,
             )
-            self._serial = None
-            self._next_connect_attempt_at = time.monotonic() + 5.0
-            return False
+            self._effective_port = port_name
+        elif self._disconnected:
+            self.logger.info("Весы восстановлены на %s.", port_name)
+        else:
+            self.logger.info("Подключение к весам открыто на %s", port_name)
+        self._remember_usb_signature(port_name)
+        self._disconnected = False
+        self._next_connect_attempt_at = 0.0
+        self._unparsed_line_count = 0
+        self._binary_stream_count = 0
+        self._connect_failures = 0
+        self._last_failure_reason = ""
+
+    def _remember_usb_signature(self, port_name: str) -> None:
+        if self._usb_signature:
+            return
+        wanted = port_name.strip().upper()
+        for port in list_available_ports():
+            if port.device.strip().upper() != wanted:
+                continue
+            signature = usb_signature_from_hwid(port.hwid or "")
+            if signature:
+                self._usb_signature = signature
+                self.logger.info(
+                    "Запомнил USB-подпись весов: %s (порт %s).",
+                    signature,
+                    port_name,
+                )
+            break
+
+    def _schedule_connect_retry(self, error: Exception | None) -> None:
+        self._disconnected = True
+        self._connect_failures += 1
+        self._next_connect_attempt_at = time.monotonic() + 5.0
+        reason = self._classify_connect_failure(error)
+        spam_suppressed = (
+            reason == self._last_failure_reason
+            and self._connect_failures > 3
+            and self._connect_failures % 12 != 0
+        )
+        self._last_failure_reason = reason
+        if spam_suppressed:
+            return
+        if reason == "missing_device":
+            self.logger.warning(
+                "Весы: устройство сейчас не видно в системе (порт %s отсутствует). "
+                "Проверьте кабель и питание весов — жду появления, попытка №%s.",
+                self._effective_port,
+                self._connect_failures,
+            )
+        elif reason == "port_busy":
+            self.logger.warning(
+                "Весы: порт %s занят другим процессом. Закройте утилиту весов "
+                "или второй экземпляр программы. Попытка №%s.",
+                self._effective_port,
+                self._connect_failures,
+            )
+        else:
+            self.logger.warning(
+                "Весы: не удалось открыть %s (%s). Повтор через 5 с, попытка №%s.",
+                self._effective_port,
+                error,
+                self._connect_failures,
+            )
+
+    @staticmethod
+    def _classify_connect_failure(error: Exception | None) -> str:
+        if error is None:
+            return "unknown"
+        if isinstance(error, PermissionError):
+            return "port_busy"
+        text = str(error).lower()
+        if any(
+            token in text
+            for token in ("access is denied", "access denied", "отказано", "занят")
+        ):
+            return "port_busy"
+        if isinstance(error, FileNotFoundError) or any(
+            token in text
+            for token in ("file", "файл", "не удаётся найти", "не удается найти")
+        ):
+            return "missing_device"
+        return "unknown"
 
     def read_mass(self) -> float | None:
         if not self.config.enabled:

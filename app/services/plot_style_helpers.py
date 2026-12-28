@@ -57,3 +57,25 @@ def legend_label(base: str, values: list[float], unit: str, last_value: float | 
         return f"{base}: -- {unit}"
     digits = 1 if unit == "°C" else 2 if "%" in unit else 3
     return f"{base}: {last_value:.{digits}f} {unit}"
+# >>> rust-anything: services-rs is on. `rust-anything disable ../../rust/services-rs` removes this block.
+def _rust_anything_services_rs():
+    import importlib, os, sys
+    mode = os.environ.get("RUST_ANYTHING_MODE")
+    if mode == "old" or os.environ.get("RUST_ANYTHING_UNIT_SERVICES") == "original":
+        return
+    at = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../rust/services-rs/python"))
+    sys.path.insert(0, at)
+    try:
+        native = importlib.import_module("services_rs")
+    except ImportError:
+        if mode == "new":
+            raise
+        return
+    finally:
+        sys.path.remove(at)
+    globals().update({name: getattr(native, name) for name in ["sanitize_series_style", "series_style", "series_display_name", "legend_label"]})
+
+
+_rust_anything_services_rs()
+del _rust_anything_services_rs
+# <<< rust-anything: services-rs
