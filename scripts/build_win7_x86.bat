@@ -82,6 +82,14 @@ if exist "%WIN7_PATH_HACK_DLL%" (
 )
 
 if exist "C:\Windows\SysWOW64\ucrtbase.dll" copy /y "C:\Windows\SysWOW64\ucrtbase.dll" "%STAGE_PACKAGE_DIR%\ucrtbase.dll" >nul
+if exist "app\native\labfast.dll" (
+    if not exist "%STAGE_PACKAGE_DIR%\native" mkdir "%STAGE_PACKAGE_DIR%\native"
+    copy /y "app\native\labfast.dll" "%STAGE_PACKAGE_DIR%\native\labfast.dll" >nul
+    echo Including labfast.dll - Rust core.
+) else (
+    echo labfast.dll not found: app\native\labfast.dll
+    echo Numeric kernels will run in pure Python.
+)
 if exist "C:\Windows\SysWOW64\downlevel\api-ms-win-crt-runtime-l1-1-0.dll" (
     copy /y "C:\Windows\SysWOW64\downlevel\api-ms-win-crt-*.dll" "%STAGE_PACKAGE_DIR%\" >nul
 )

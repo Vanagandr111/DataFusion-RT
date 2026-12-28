@@ -4,6 +4,8 @@ import math
 from datetime import datetime
 from typing import MutableSequence
 
+from app.services import fastmath
+
 
 def coerce_timestamp(raw_timestamp: str | datetime | None) -> datetime | None:
     if raw_timestamp is None:
@@ -139,6 +141,9 @@ def cumulative_dtg_values(
     window_seconds: float = 60.0,
     smooth: bool = False,
 ) -> list[float]:
+    fast = fastmath.cumulative_dtg(timestamps, values, window_seconds, smooth)
+    if fast is not None:
+        return fast
     result: list[float] = []
     if window_seconds <= 0:
         window_seconds = 60.0
@@ -168,7 +173,7 @@ def cumulative_dtg_values(
             math.nan if delta_minutes <= 0 else (value - values[base_index]) / delta_minutes
         )
 
-    return smooth_values(result, window=5) if smooth else result
+    return smooth_values(result, window=fastmath.DTG_SMOOTH_WINDOW) if smooth else result
 
 
 def dtg_trend_values(values: list[float], *, window: int = 9) -> list[float]:
@@ -182,6 +187,16 @@ def detect_dtg_peaks(
     max_peaks: int = 6,
     min_spacing_seconds: float = 75.0,
 ) -> dict[str, object]:
+    # [анализ пиков выключен] Автопоиск пиков убран: пики ставятся вручную кнопкой «Маркеры».
+    return {
+        "current": None,
+        "mean": None,
+        "main_peak": None,
+        "main_peaks": [],
+        "peaks": [],
+        "peak_count": 0,
+        "threshold": None,
+    }
     finite_points = [
         (index, timestamp, float(value))
         for index, (timestamp, value) in enumerate(zip(timestamps, values))

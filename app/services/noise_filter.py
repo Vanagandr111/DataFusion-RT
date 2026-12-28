@@ -4,6 +4,7 @@ import math
 import statistics
 
 from app.compat import dataclass
+from app.services import fastmath
 
 
 @dataclass(slots=True)
@@ -33,6 +34,14 @@ def auto_noise_reduction(values: list[float]) -> NoiseReductionConfig:
 def apply_noise_reduction(values: list[float], config: NoiseReductionConfig) -> list[float]:
     if not config.enabled:
         return list(values)
+    fast = fastmath.noise_reduce(
+        values,
+        max(1, config.median_window),
+        config.spike_threshold,
+        config.step_threshold,
+    )
+    if fast is not None:
+        return fast
     medianed = _moving_median(values, max(1, config.median_window))
     result: list[float] = []
     previous_kept = math.nan

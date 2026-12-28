@@ -118,6 +118,13 @@ class UILogHandler(logging.Handler):
 
 
 class LabForgeApp(tk.Tk):
+    FORECAST_PRESETS = [
+        ("Аврами: 30 мин → 90 мин (изотерма)", 0, 0.0, 30.0, 90.0),
+        ("Мидилли: 2 ч → 9 ч (длинный)", 1, 0.0, 120.0, 540.0),
+        ("Мидилли: 1 ч → 8 ч (горяч. старт)", 1, 0.0, 60.0, 480.0),
+        ("Сравнение 3 окон: 30м / 1ч / 2ч → 9ч", 2, 0.0, 120.0, 540.0),
+        ("Свой диапазон...", 2, 0.0, 120.0, 540.0),
+    ]
     def __init__(
         self, config: AppConfig, config_path: Path, logger: logging.Logger
     ) -> None:
@@ -167,6 +174,8 @@ class LabForgeApp(tk.Tk):
         self._last_furnace_seen_at = 0.0
         self._sensor_alarm_timeout_sec = 2.5
         self._table_autoscroll_enabled = True
+        self._table_row_count = 0
+        self._table_time_format_applied: str | None = None
         self._device_indicator_hold_s = 6.0
         self.plot_side_panels_collapsed = False
         self.table_columns_collapsed = False
@@ -281,7 +290,7 @@ class LabForgeApp(tk.Tk):
         _x, _y, width, height = self._screen_work_area()
         width = max(800, width)
         height = max(600, height)
-        base_scale = _clamp(min(width / 1680.0, height / 1020.0), 0.72, 1.3)
+        base_scale = _clamp(min(width / 1680.0, height / 1020.0), 0.95, 1.3)
         return _clamp(base_scale * float(self.config_data.app.font_scale), 0.72, 1.7)
 
     def _screen_work_area(self) -> tuple[int, int, int, int]:
@@ -687,6 +696,32 @@ class LabForgeApp(tk.Tk):
         ttk.Label(plot_header, text="График измерений", style="CardTitle.TLabel").grid(
             row=0, column=0, sticky="w"
         )
+        plot_header.grid_rowconfigure(1, weight=0)
+        self.forecast_panel = ttk.Frame(plot_header, style="CardAlt.TFrame", padding=self._pad(6, 4))
+        self.forecast_panel.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(self._pad_y(4), 0))
+        self.forecast_panel.grid_columnconfigure(0, weight=1)
+        bar = ttk.Frame(self.forecast_panel, style="CardAlt.TFrame")
+        bar.grid(row=0, column=0, sticky="w")
+        ttk.Label(bar, text="Пресет:", style="CardText.TLabel").pack(side="left", padx=(0, self._pad_x(4)))
+        self.forecast_preset_var = tk.StringVar(value=self.FORECAST_PRESETS[0][0])
+        self.forecast_preset_box = ttk.Combobox(
+            bar, textvariable=self.forecast_preset_var, values=[x[0] for x in self.FORECAST_PRESETS],
+            state="readonly", width=34
+        )
+        self.forecast_preset_box.pack(side="left", padx=(0, self._pad_x(10)))
+        self.forecast_preset_box.bind("<<ComboboxSelected>>", lambda _e: self.run_forecast())
+        ttk.Label(bar, text="Ось:", style="CardText.TLabel").pack(side="left", padx=(0, self._pad_x(4)))
+        self.forecast_axis_var = tk.StringVar(value="Масса (г)")
+        ttk.Combobox(bar, textvariable=self.forecast_axis_var, values=["Масса (г)", "Потеря Δm (%)", "Гладкая DTG (%/мин)"],
+                     state="readonly", width=18).pack(side="left", padx=(0, self._pad_x(10)))
+        self.forecast_skip_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(bar, text="Пропуск холодного старта", variable=self.forecast_skip_var,
+                        style="Card.TCheckbutton").pack(side="left", padx=(0, self._pad_x(10)))
+        ttk.Button(bar, text="Пересчитать", style="Soft.TButton", command=self.run_forecast).pack(side="left", padx=(0, self._pad_x(6)))
+        ttk.Button(bar, text="⚙ Параметры", style="Soft.TButton", command=self.open_forecast_settings).pack(side="left")
+        self.forecast_label = ttk.Label(self.forecast_panel, text="", style="CardText.TLabel")
+        self.forecast_label.grid(row=1, column=0, sticky="w", pady=(self._pad_y(3), 0))
+        self.forecast_panel.grid_remove()
 
         self.plotter = LivePlotter(
             plot_card,
@@ -872,6 +907,22 @@ class LabForgeApp(tk.Tk):
             "Открыть настройки DTG: режим, окно расчёта, отображение зон и пиков.",
             placement="left",
         )
+        # --- Прогноз (кинетика): сдвоенная кнопка как у DTG
+        self.forecast_row = ttk.Frame(calculations_body, style="Card.TFrame")
+        self.forecast_row.pack(fill="x", pady=(0, self._pad_y(5)))
+        self.forecast_row.columnconfigure(0, weight=1)
+        self.forecast_row.columnconfigure(1, weight=0)
+        self.calc_forecast_button = self._make_plot_tool_button(
+            self.forecast_row, "Прогноз", self.toggle_forecast_mode, width=10
+        )
+        self.calc_forecast_button.grid(row=0, column=0, sticky="ew", padx=(0, self._pad_x(4)))
+        ToolTip(self.calc_forecast_button, "Кинетический прогноз Аврами/Мидилли по загруженному опыту.")
+        self.calc_forecast_settings_button = self._make_plot_tool_button(
+            self.forecast_row, "⚙", self.open_forecast_settings, width=3
+        )
+        self.calc_forecast_settings_button.grid(row=0, column=1, sticky="e")
+        ToolTip(self.calc_forecast_settings_button, "Настройки прогноза: окно обучения, модель, горизонт.", placement="left")
+        ttk.Separator(calculations_body, orient="horizontal").pack(fill="x", pady=(0, self._pad_y(5)))
         self.calc_dtg_abs_button = self._make_plot_tool_button(
             calculations_body, "Модуль", self.toggle_calc_dtg_abs, width=12
         )
@@ -901,16 +952,17 @@ class LabForgeApp(tk.Tk):
         )
         self.plot_smooth_button.pack(fill="x", pady=(0, self._pad_y(5)))
         ToolTip(self.plot_smooth_button, "Включить или отключить сглаженное отображение кривой.", placement="left")
-        self.calc_stage_button = self._make_plot_tool_button(
-            calculations_body, "Стадии", self.toggle_calc_stage_analysis, width=12
+        # [стадии выключены] self.calc_stage_button = self._make_plot_tool_button(
+        # [стадии выключены] calculations_body, "Стадии", self.toggle_calc_stage_analysis, width=12
+        # [стадии выключены] )
+        # [стадии выключены] self.calc_stage_button.pack(...)
+        # [стадии выключены] ToolTip(...)
+        # Вместо «DTG vs T» — расчёт производной температуры (dT/dt).
+        self.calc_derivative_button = self._make_plot_tool_button(
+            calculations_body, "dT/dt", self.set_plot_mode_dtdt, width=12
         )
-        self.calc_stage_button.pack(fill="x", pady=(0, self._pad_y(5)))
-        ToolTip(self.calc_stage_button, "Подсветить найденный диапазон стадий процесса.", placement="left")
-        self.calc_dtg_vs_temp_button = self._make_plot_tool_button(
-            calculations_body, "DTG vs T", self.set_plot_mode_dtg_vs_temp, width=12
-        )
-        self.calc_dtg_vs_temp_button.pack(fill="x", pady=(0, self._pad_y(5)))
-        ToolTip(self.calc_dtg_vs_temp_button, "DTG по температуре.", placement="left")
+        self.calc_derivative_button.pack(fill="x", pady=(0, self._pad_y(5)))
+        ToolTip(self.calc_derivative_button, "Скорость нагрева печи dT/dt, °C/мин — диагностика регулятора.", placement="left")
         self.calc_normalize_button = self._make_plot_tool_button(
             calculations_body, "Нормал.", self.toggle_calc_normalization, width=12
         )
@@ -920,13 +972,14 @@ class LabForgeApp(tk.Tk):
         # сначала английские режимы, затем русские кнопки.
         ordered_calc_widgets = [
             dtg_row,  # DTG + шестерёнка
-            self.calc_dtg_vs_temp_button,
+            self.forecast_row,
+            self.calc_derivative_button,
             self.calc_markers_button,
             self.calc_dtg_abs_button,
             self.calc_normalize_button,
             self.calc_heating_profile_button,
             self.plot_smooth_button,
-            self.calc_stage_button,
+            # [стадии выключены] self.calc_stage_button,
             self.calc_noise_button,
         ]
         for widget in ordered_calc_widgets:
@@ -4392,7 +4445,8 @@ class LabForgeApp(tk.Tk):
             return
         top, bottom = self.measurements_table.yview()
         was_at_bottom = bottom >= 0.995
-        row_number = len(self.measurements_table.get_children()) + 1
+        self._table_row_count += 1
+        row_number = self._table_row_count
         item_id = self.measurements_table.insert(
             "",
             "end",
@@ -4443,6 +4497,8 @@ class LabForgeApp(tk.Tk):
             self.measurement_records.clear()
         self.plotter.clear()
         self._table_timestamp_map.clear()
+        self._table_row_count = 0
+        self._table_time_format_applied = None
         self._baseline_mass = None
         self._baseline_mass_timestamp = None
         self._baseline_mass_samples.clear()
@@ -4489,9 +4545,25 @@ class LabForgeApp(tk.Tk):
         with self._measurement_records_lock:
             for record in records:
                 self.measurement_records.append(record)
-        for record in records:
-            self._append_measurement_row(record, autoscroll=False)
-        self._renumber_table_rows()
+        # Массовая вставка: один insert на строку, без yview/see и без обхода get_children.
+        insert = self.measurements_table.insert
+        timestamp_map = self._table_timestamp_map
+        for index, record in enumerate(records, start=1):
+            item_id = insert(
+                "",
+                "end",
+                values=(
+                    index,
+                    self._format_table_timestamp(record.timestamp),
+                    self._format_table_elapsed_seconds(record.timestamp),
+                    _format_value(record.mass, 3),
+                    _format_value(record.furnace_pv, 1),
+                    _format_value(record.furnace_sv, 1),
+                ),
+            )
+            timestamp_map[item_id] = record.timestamp
+        self._table_row_count = len(records)
+        self._table_time_format_applied = getattr(self.config_data.app, "time_format", "absolute")
         self.plotter.extend(records)
         last_children = self.measurements_table.get_children()
         if last_children:
@@ -4522,6 +4594,7 @@ class LabForgeApp(tk.Tk):
             "markers": tk.BooleanVar(value=False),
             "dtg": tk.BooleanVar(value=True),
             "extra": tk.BooleanVar(value=True),
+            "kinetics": tk.BooleanVar(value=True),
             "furnace": tk.BooleanVar(value=True),
             "mass": tk.BooleanVar(value=True),
         }
@@ -4541,6 +4614,7 @@ class LabForgeApp(tk.Tk):
             ("markers", "Расчёты A/B"),
             ("dtg", "DTG-анализ"),
             ("extra", "Доп. анализ"),
+            ("kinetics", "Кинетика (стадии, k)"),
             ("furnace", "Данные печи"),
             ("mass", "Данные весов"),
         ):
@@ -4557,9 +4631,11 @@ class LabForgeApp(tk.Tk):
         notebook.grid(row=1, column=0, sticky="nsew", pady=(self._pad_y(10), 0))
         self.summary_notebook = notebook
         self.summary_analysis_tab = self._build_scrollable_summary_page(notebook)
+        self.summary_kinetics_tab = self._build_scrollable_summary_page(notebook)
         self.summary_furnace_tab = self._build_scrollable_summary_page(notebook)
         self.summary_mass_tab = self._build_scrollable_summary_page(notebook)
         notebook.add(self.summary_analysis_tab["container"], text="Расчёты")
+        notebook.add(self.summary_kinetics_tab["container"], text="Кинетика")
         notebook.add(self.summary_furnace_tab["container"], text="Данные печи")
         notebook.add(self.summary_mass_tab["container"], text="Данные весов")
 
@@ -5296,6 +5372,12 @@ class LabForgeApp(tk.Tk):
         current = self.plotter.view_mode
         for mode_key, button in self.plot_mode_buttons.items():
             self._set_plot_button_selected(button, mode_key == current)
+        for attr, key in (("calc_dtg_button", LivePlotter.VIEW_DTG),
+                          ("calc_forecast_button", LivePlotter.VIEW_FORECAST),
+                          ("calc_derivative_button", LivePlotter.VIEW_DTDT)):
+            button = getattr(self, attr, None)
+            if button is not None:
+                self._set_plot_button_selected(button, current == key)
 
     def _update_plot_range_buttons(self) -> None:
         if not hasattr(self, "plot_range_toggle_button"):
@@ -5406,6 +5488,11 @@ class LabForgeApp(tk.Tk):
         self._set_plot_button_selected(
             self.calc_dtg_button, self.plotter.view_mode == LivePlotter.VIEW_DTG
         )
+        if hasattr(self, "calc_derivative_button"):
+            self._set_plot_button_selected(
+                self.calc_derivative_button,
+                self.plotter.view_mode == LivePlotter.VIEW_DTDT,
+            )
         if hasattr(self, "calc_dtg_abs_button"):
             self._set_plot_button_selected(
                 self.calc_dtg_abs_button, self.plotter.dtg_abs_enabled
@@ -5428,9 +5515,10 @@ class LabForgeApp(tk.Tk):
             self._set_plot_button_selected(
                 self.calc_cursor_button, self.plotter.cursor_probe_enabled
             )
-        self._set_plot_button_selected(
-            self.calc_stage_button, self.plotter.stage_analysis_enabled
-        )
+        # [стадии выключены]
+        # self._set_plot_button_selected(
+        #     self.calc_stage_button, self.plotter.stage_analysis_enabled
+        # )
 
     def sync_plot_controls(self) -> None:
         self._update_plot_mode_buttons()
@@ -5626,6 +5714,290 @@ class LabForgeApp(tk.Tk):
         for idx in range(3):
             buttons.grid_columnconfigure(idx, weight=1)
 
+    # ------------------------------------------------------------------
+    # Кинетический прогноз: Аврами / Мидилли
+    # ------------------------------------------------------------------
+
+    def _forecast_state(self) -> dict:
+        st = getattr(self, "_forecast_cfg", None)
+        if st is None:
+            st = {"window_min": 120.0, "model": 2, "horizon_min": 540.0, "compare3": False}
+            self._forecast_cfg = st
+        return st
+
+    def _forecast_inputs(self):
+        pl = self.plotter
+        stamps = list(pl.mass_timestamps)
+        masses = [float(v) if v is not None else float("nan") for v in pl.masses]
+        if len(stamps) < 8:
+            return None
+        t0 = stamps[0]
+        times = [(t - t0).total_seconds() for t in stamps]
+        pv = list(pl.temperatures)
+        sv = list(pl.thermocouple_temperatures)
+        return t0, stamps, times, masses, pv, sv
+
+    def _forecast_axis_kind(self) -> str:
+        v = getattr(self, "forecast_axis_var", None)
+        txt = v.get() if v is not None else "Масса (г)"
+        if txt.startswith("Потеря"):
+            return "dm"
+        if "DTG" in txt:
+            return "dtg"
+        return "mass"
+
+    def _forecast_curve_arrays(self, t0, stamps, times, masses, fit, horizon_min, axis_kind,
+                               t_start_s, t_end_s, label, color, style):
+        from app.services import kinetics_fit
+        from datetime import timedelta
+        end_s = max(t_end_s, times[-1]) + max(60.0, horizon_min * 60.0)
+        curve = kinetics_fit.eval_curve(t_start_s, end_s, 240, fit["m0"], fit["a"], fit["k"], fit["n"], fit["b"])
+        ct, cm, cdm, cdtg = curve
+        if axis_kind == "dm":
+            vals = cdm
+        elif axis_kind == "dtg":
+            vals = cdtg
+        else:
+            vals = cm
+        ts_out = [t0 + timedelta(seconds=float(x)) for x in ct]
+        return {"label": label, "color": color, "style": style, "ts": ts_out, "vals": [float(v) for v in vals]}
+
+    def _forecast_fact_arrays(self, t0, stamps, times, masses, axis_kind):
+        if axis_kind == "mass":
+            return stamps, masses
+        m0 = masses[0] if masses else 0.0
+        if axis_kind == "dm":
+            return stamps, [(m0 - m) / m0 * 100.0 if m0 else 0.0 for m in masses]
+        # dtg: сглаженная оконная DTG из кэша, если есть
+        res = self.plotter._dtg_cache_result
+        if res and len(res.get("timestamps", [])) == len(stamps):
+            return stamps, [float(v) for v in res["trend_values"]]
+        from app.services.plot_series_helpers import cumulative_dtg_values
+        return stamps, [float(v) for v in cumulative_dtg_values(stamps, masses, window_seconds=60.0, smooth=True)]
+
+    def toggle_forecast_mode(self) -> None:
+        """Кнопка Прогноз: включить режим или вернуть обычный график."""
+        from app.services.plotter import LivePlotter
+        if self.plotter.view_mode == LivePlotter.VIEW_FORECAST:
+            self.fit_to_combined()
+            return
+        self.run_forecast()
+
+    def fit_to_combined(self) -> None:
+        from app.services.plotter import LivePlotter
+        self.plotter.set_view_mode(LivePlotter.VIEW_COMBINED)
+        self._update_plot_mode_buttons()
+        self._refresh_plot_legend()
+
+    def run_forecast(self, *, silent: bool = False) -> None:
+        from app.services import kinetics_fit
+        from app.services.plotter import LivePlotter
+
+        preset = self.forecast_preset_var.get() if hasattr(self, "forecast_preset_var") else ""
+        pr = next((x for x in self.FORECAST_PRESETS if x[0] == preset), self.FORECAST_PRESETS[1])
+        _, model_id, t1_min, t2_min, horizon_min = pr
+        if preset.startswith("Свой диапазон"):
+            self.open_forecast_settings()
+            return
+        compare3 = preset.startswith("Сравнение 3 окон")
+        inputs = self._forecast_inputs()
+        if inputs is None:
+            self._set_status("Прогноз: мало данных.", emit_log=False)
+            return
+        t0, stamps, times, masses, pv, sv = inputs
+        axis_kind = self._forecast_axis_kind()
+        auto_skip = bool(getattr(self, "forecast_skip_var", tk.BooleanVar(value=True)).get())
+        t2 = min(t2_min * 60.0, times[-1])
+        if t2 <= 60.0:
+            self._set_status("Прогноз: опыт короче минуты.", emit_log=False)
+            return
+        fact = self._forecast_fact_arrays(t0, stamps, times, masses, axis_kind)
+        curves = []
+        info_lines = []
+        status_parts = []
+        boundary = None
+        if compare3:
+            windows = [("Обучение 30 мин", 30.0, "#C00000", ":"), ("Обучение 1 ч", 60.0, "#2E75B6", "--"),
+                       ("Обучение 2 ч", 120.0, "#ED7D31", "-")]
+            title = "Прогноз: сравнение 3 окон обучения"
+            for name, wmin, color, style in windows:
+                w_s = wmin * 60.0
+                if times[-1] < w_s * 0.9:
+                    status_parts.append("%s — опыт короче" % name)
+                    continue
+                fit = kinetics_fit.fit_kinetics(times, masses, max(0.0, w_s * 0), w_s, 1,
+                                                auto_skip=auto_skip, non_negative_b=True, pv=pv, sv=sv)
+                if not fit or fit.get("status") != 0:
+                    status_parts.append("%s — не сошлось" % name)
+                    continue
+                curves.append(self._forecast_curve_arrays(t0, stamps, times, masses, fit, horizon_min, axis_kind,
+                                                          0.0, w_s, name, color, style))
+                status_parts.append("%s: R²=%.4f RMSE=%.3f%%" % (name, fit["r2"], fit["rmse_pct"]))
+                if boundary is None:
+                    boundary = t0 + __import__("datetime").timedelta(seconds=w_s)
+            info_lines = status_parts
+        else:
+            t1_s = t1_min * 60.0
+            fit = kinetics_fit.fit_kinetics(times, masses, t1_s, t2, model_id,
+                                            auto_skip=auto_skip, non_negative_b=True, pv=pv, sv=sv)
+            if not fit or fit.get("status") != 0:
+                self._set_status("Прогноз: подгонка не сошлась.", emit_log=False)
+                return
+            name = "Мидилли" if fit.get("model") == 1 else "Аврами"
+            t_fit = fit["t_start_s"]
+            # сплошная часть до конца обучения, штриховая после
+            from app.services import kinetics_fit as kf
+            from datetime import timedelta
+            solid = self._forecast_curve_arrays(t0, stamps, times, masses, fit, 0.0, axis_kind, t_fit, t2,
+                                                "Прогноз модели" if axis_kind == "mass" else "Модель", "#ED7D31", "-")
+            tail = self._forecast_curve_arrays(t0, stamps, times, masses, fit, horizon_min, axis_kind, t_fit, t2,
+                                               "", "#ED7D31", "--")
+            curves = [solid, tail]
+            boundary = t0 + timedelta(seconds=t2)
+            pred_end = kf.eval_curve(t_fit, times[-1] + horizon_min * 60.0, 2, fit["m0"], fit["a"], fit["k"], fit["n"], fit["b"])
+            info_lines = [
+                "%s | R²=%.4f | RMSE=%.3f%%" % (name, fit["r2"], fit["rmse_pct"]),
+                "A=%.2f%%  k=%.4f  n=%.2f  b=%.4f (%.2f %%/ч)" % (fit["a"], fit["k"], fit["n"], fit["b"], fit["b"] * 60.0),
+            ]
+            if pred_end:
+                info_lines.append("Прогноз до T_кон: масса %.2f г" % pred_end[1][-1])
+            title = "Прогноз (%s)" % name
+        axis_labels = {"mass": "Масса (г)", "dm": "Потеря Δm (%)", "dtg": "Гладкая DTG (%/мин)"}
+        self.plotter._forecast = {
+            "title": title,
+            "axis_label": axis_labels[axis_kind],
+            "fact": fact,
+            "curves": curves,
+            "boundary": boundary,
+            "info": "\n".join(info_lines),
+            "timestamps": curves[0]["ts"] if curves else [],
+            "dtg": [],
+        }
+        self.plotter._view_mode = LivePlotter.VIEW_FORECAST
+        self.plotter._request_view_render()
+        self.forecast_label.configure(text=" | ".join(status_parts[:2]) if compare3 else info_lines[0])
+        self.forecast_panel.grid()
+        self._forecast_last = {"fit": None, "info": info_lines}
+        self._update_plot_mode_buttons()
+        self._refresh_plot_legend()
+        self._set_status("Прогноз построен.", emit_log=False)
+
+    def _forecast_diagnostic(self, b_per_min: float) -> str:
+        bh = b_per_min * 60.0
+        if bh < 0.1:
+            return "Выход на плато — процесс затухает, достаточно модели Аврами."
+        if bh <= 1.0:
+            return "Умеренный линейный хвост (медленная термодеструкция)."
+        return "Выраженный линейный хвост (>1 %/ч) — возможна негерметичность / окисление."
+
+    def open_forecast_settings(self) -> None:
+        cfg = self._forecast_state()
+        window = tk.Toplevel(self)
+        window.title("Настройки прогноза")
+        window.transient(self)
+        window.grab_set()
+        outer = ttk.Frame(window, style="App.TFrame", padding=self._pad(14, 14))
+        outer.pack(fill="both", expand=True)
+        ttk.Label(outer, text="Кинетический прогноз (Аврами / Мидилли)", style="CardTitle.TLabel").pack(anchor="w")
+        win_var = tk.StringVar(value=str(cfg["window_min"]))
+        hor_var = tk.StringVar(value=str(cfg["horizon_min"]))
+        mod_var = tk.StringVar(value={0: "Аврами (плато)", 1: "Мидилли (с хвостом)", 2: "Авто"}.get(cfg["model"], "Авто"))
+        skip_var = tk.BooleanVar(value=True)
+        nonneg_var = tk.BooleanVar(value=True)
+        form = ttk.Frame(outer, style="Card.TFrame", padding=self._pad(10, 10))
+        form.pack(fill="x", pady=(self._pad_y(8), 0))
+        rows = [
+            ("Модель:", ttk.Combobox(form, textvariable=mod_var, values=["Авто", "Аврами (плато)", "Мидилли (с хвостом)"], state="readonly", width=22)),
+            ("Окно обучения, мин:", ttk.Entry(form, textvariable=win_var, width=10)),
+            ("Прогноз до T_кон, мин:", ttk.Entry(form, textvariable=hor_var, width=10)),
+        ]
+        for i, (label, widget) in enumerate(rows):
+            ttk.Label(form, text=label, style="CardText.TLabel").grid(row=i, column=0, sticky="w", pady=2)
+            widget.grid(row=i, column=1, sticky="w", padx=(self._pad_x(8), 0), pady=2)
+        ttk.Checkbutton(form, text="Авто-пропуск холодного старта (Δm ≥ 0.1% или PV ≥ SV − 5 °C)", variable=skip_var,
+                        style="Card.TCheckbutton").grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Checkbutton(form, text="Ограничить хвост b ≥ 0", variable=nonneg_var,
+                        style="Card.TCheckbutton").grid(row=4, column=0, columnspan=2, sticky="w")
+        diag = ttk.Label(outer, text="", style="CardText.TLabel", justify="left")
+        diag.pack(anchor="w", pady=(self._pad_y(8), 0))
+
+        def apply() -> None:
+            try:
+                cfg["window_min"] = max(0.0, float(win_var.get().replace(",", ".")))
+                cfg["horizon_min"] = max(1.0, float(hor_var.get().replace(",", ".")))
+            except ValueError:
+                messagebox.showerror("Прогноз", "Введите числа в минутах.", parent=window)
+                return
+            cfg["model"] = {"Аврами (плато)": 0, "Мидилли (с хвостом)": 1, "Авто": 2}.get(mod_var.get(), 2)
+            # применить через пресет «Свой диапазон» -> собираем вручную
+            self.forecast_preset_var.set(self.FORECAST_PRESETS[4][0])
+            self._forecast_cfg = cfg
+            self._forecast_custom = (cfg["model"], cfg["window_min"], cfg["horizon_min"])
+            window.destroy()
+            self.run_forecast_custom()
+
+        def try_preview() -> None:
+            try:
+                w = float(win_var.get().replace(",", "."))
+                from app.services import kinetics_fit
+                inputs = self._forecast_inputs()
+                if inputs is None:
+                    return
+                _, _, times, masses, pv, sv = inputs
+                fit = kinetics_fit.fit_kinetics(times, masses, 0.0, min(w * 60.0, times[-1]), 2,
+                                                auto_skip=skip_var.get(), non_negative_b=nonneg_var.get(), pv=pv, sv=sv)
+                if fit and fit.get("status") == 0:
+                    diag.configure(text="A=%.2f k=%.4f n=%.2f b=%.4f\nR²=%.4f RMSE=%.3f%%\n%s" % (
+                        fit["a"], fit["k"], fit["n"], fit["b"], fit["r2"], fit["rmse_pct"],
+                        self._forecast_diagnostic(fit["b"])))
+            except Exception:
+                pass
+
+        buttons = ttk.Frame(outer, style="Card.TFrame")
+        buttons.pack(fill="x", pady=(self._pad_y(10), 0))
+        ttk.Button(buttons, text="Применить", style="Accent.TButton", command=apply).pack(side="left")
+        ttk.Button(buttons, text="Проверить", style="Soft.TButton", command=try_preview).pack(side="left", padx=(6, 0))
+        ttk.Button(buttons, text="Закрыть", command=window.destroy).pack(side="right")
+
+    def run_forecast_custom(self) -> None:
+        from app.services import kinetics_fit
+        from app.services.plotter import LivePlotter
+        from datetime import timedelta
+        model, wmin, hmin = getattr(self, "_forecast_custom", (2, 120.0, 540.0))
+        inputs = self._forecast_inputs()
+        if inputs is None:
+            return
+        t0, stamps, times, masses, pv, sv = inputs
+        axis_kind = self._forecast_axis_kind()
+        t2 = min(wmin * 60.0, times[-1])
+        fit = kinetics_fit.fit_kinetics(times, masses, 0.0, t2, model, auto_skip=True, non_negative_b=True, pv=pv, sv=sv)
+        if not fit or fit.get("status") != 0:
+            self._set_status("Прогноз: подгонка не сошлась.", emit_log=False)
+            return
+        name = "Мидилли" if fit.get("model") == 1 else "Аврами"
+        fact = self._forecast_fact_arrays(t0, stamps, times, masses, axis_kind)
+        solid = self._forecast_curve_arrays(t0, stamps, times, masses, fit, 0.0, axis_kind, 0.0, t2, "Прогноз модели", "#ED7D31", "-")
+        tail = self._forecast_curve_arrays(t0, stamps, times, masses, fit, hmin, axis_kind, 0.0, t2, "", "#ED7D31", "--")
+        axis_labels = {"mass": "Масса (г)", "dm": "Потеря Δm (%)", "dtg": "Гладкая DTG (%/мин)"}
+        info = "%s | R²=%.4f | RMSE=%.3f%%\nA=%.2f%% k=%.4f n=%.2f b=%.4f" % (
+            name, fit["r2"], fit["rmse_pct"], fit["a"], fit["k"], fit["n"], fit["b"])
+        self.plotter._forecast = {
+            "title": "Прогноз (%s)" % name, "axis_label": axis_labels[axis_kind], "fact": fact,
+            "curves": [solid, tail], "boundary": t0 + timedelta(seconds=t2), "info": info,
+            "timestamps": tail["ts"], "dtg": [],
+        }
+        self.plotter._view_mode = LivePlotter.VIEW_FORECAST
+        self.plotter._request_view_render()
+        self.forecast_label.configure(text="%s | R²=%.4f | b=%.2f %%/ч | %s" % (
+            name, fit["r2"], fit["b"] * 60.0, self._forecast_diagnostic(fit["b"])))
+        self.forecast_panel.grid()
+        self._update_plot_mode_buttons()
+        self._refresh_plot_legend()
+
+    def open_forecast_compare(self) -> None:
+        self.forecast_preset_var.set(self.FORECAST_PRESETS[3][0])
+        self.run_forecast()
+
     def open_dtg_settings_menu(self) -> None:
         dtg_mode_map = {"decomposition": "Область разложения", "bertin": "Бертинирование"}
         dtg_mode_var = tk.StringVar(value=dtg_mode_map.get(getattr(self.config_data.app, "dtg_mode", "decomposition"), "Область разложения"))
@@ -5648,8 +6020,8 @@ class LabForgeApp(tk.Tk):
         ttk.Label(form, text="Окно накопления, с", style="CardText.TLabel").grid(row=1, column=0, sticky="w", pady=(0, self._pad_y(8)))
         ttk.Entry(form, textvariable=dtg_window_var, width=14).grid(row=1, column=1, sticky="ew", padx=(self._pad_x(12), 0), pady=(0, self._pad_y(8)))
         form.grid_columnconfigure(1, weight=1)
-        ttk.Checkbutton(outer, text="Показывать зоны стадий", variable=dtg_show_zones_var, style="Card.TCheckbutton").pack(anchor="w")
-        ttk.Checkbutton(outer, text="Показывать значимые пики", variable=dtg_show_significant_var, style="Card.TCheckbutton").pack(anchor="w")
+        # [стадии выключены] ttk.Checkbutton(outer, text="Показывать зоны стадий", ...)
+        # [анализ пиков выключен] ttk.Checkbutton(outer, text="Показывать значимые пики", ...)
         ttk.Checkbutton(outer, text="Показывать главные события", variable=dtg_show_main_var, style="Card.TCheckbutton").pack(anchor="w")
 
         def apply_dtg_settings() -> None:
@@ -5817,13 +6189,14 @@ class LabForgeApp(tk.Tk):
         self._update_calc_buttons()
         self._set_status("Все метки курсора удалены.", emit_log=False)
 
-    def toggle_calc_stage_analysis(self) -> None:
-        active = self.plotter.toggle_stage_analysis()
-        self._update_calc_buttons()
-        self._set_status(
-            "Анализ стадий включён." if active else "Анализ стадий отключён.",
-            emit_log=False,
-        )
+    # [стадии выключены] Анализ стадий убран: деление неверное.
+    # def toggle_calc_stage_analysis(self) -> None:
+    #     active = self.plotter.toggle_stage_analysis()
+    #     self._update_calc_buttons()
+    #     self._set_status(
+    #         "Анализ стадий включён." if active else "Анализ стадий отключён.",
+    #         emit_log=False,
+    #     )
 
     def set_plot_mode_dtg_vs_temp(self) -> None:
         self._activate_dtg_mode_async(LivePlotter.VIEW_DTG_VS_TEMP)
@@ -5842,6 +6215,14 @@ class LabForgeApp(tk.Tk):
         self._set_status("Открыта вкладка отчёта измерений.", emit_log=False)
 
     def _activate_dtg_mode_async(self, target_view: str) -> None:
+        # Сглаживание включаем ДО расчёта, чтобы он сразу считался сглаженным.
+        if not self.plotter.smooth_enabled:
+            self.plotter.set_smoothing(True)
+        # Если данные не менялись, кэш DTG переиспользуем: пересчёт не нужен.
+        state = self.plotter.dtg_compute_state()
+        if state.get("ready"):
+            self._finalize_dtg_mode_switch(target_view)
+            return
         should_show_dialog = bool(getattr(self.config_data.app, "dtg_show_loading_dialog", True))
         if len(self.measurement_records) < (2500 if self._is_32bit_process else 5000):
             should_show_dialog = False
@@ -5850,7 +6231,7 @@ class LabForgeApp(tk.Tk):
             self._finalize_dtg_mode_switch(target_view)
             return
 
-        self.plotter.request_dtg_prepare(force=True)
+        self.plotter.request_dtg_prepare(force=False)
         self._open_dtg_loading_dialog(target_view)
 
     def _finalize_dtg_mode_switch(self, target_view: str) -> None:
@@ -5947,7 +6328,7 @@ class LabForgeApp(tk.Tk):
                 self._finalize_dtg_mode_switch(target_view)
                 return
             if not state.get("active"):
-                self.plotter.request_dtg_prepare(force=True)
+                self.plotter.request_dtg_prepare(force=False)
             self._dtg_loading_after_id = self.after(120, poll_ready)
 
         self._dtg_loading_after_id = self.after(120, poll_ready)
@@ -6015,6 +6396,7 @@ class LabForgeApp(tk.Tk):
         include_marker_block: bool,
         include_dtg: bool,
         include_extra: bool,
+        include_kinetics: bool,
         include_furnace: bool,
         include_mass: bool,
     ) -> str:
@@ -6043,18 +6425,26 @@ class LabForgeApp(tk.Tk):
             analysis_lines.extend([
                 "DTG-анализ",
                 f"Средний DTG: {summary['mean_dtg']}",
-                f"Главный пик DTG: {summary['main_peak_dtg']}",
-                f"Число значимых пиков DTG: {summary['dtg_peak_count']}",
-                f"Список основных пиков DTG:\n{summary['dtg_peak_list']}",
+                # [анализ пиков выключен] f"Главный пик DTG: {summary['main_peak_dtg']}",
+                # [анализ пиков выключен] f"Число значимых пиков DTG: {summary['dtg_peak_count']}",
+                # [анализ пиков выключен] f"Список основных пиков DTG: {summary['dtg_peak_list']}",
                 "",
             ])
         if include_extra:
             analysis_lines.extend([
                 "Дополнительный анализ",
                 f"Макс. DTG: {summary['max_dtg']}",
-                f"Стадии: {summary['stage_range']}",
+                # [стадии выключены] f"Стадии: {summary['stage_range']}",
                 "",
             ])
+        if include_kinetics:
+            for sec_title, sec_hint, specs in self.plotter.kinetics_summary():
+                analysis_lines.append(sec_title)
+                analysis_lines.append(sec_hint)
+                for spec_title, spec_value, spec_hint in specs:
+                    analysis_lines.append(f"{spec_title}: {spec_value}")
+                    analysis_lines.append(f"    {spec_hint}")
+                analysis_lines.append("")
         if include_furnace:
             analysis_lines.extend([
                 "Данные печи",
@@ -6066,6 +6456,7 @@ class LabForgeApp(tk.Tk):
                 f"Стабильная температура: {furnace['stable_temperature']}",
                 f"Минимум: {furnace['minimum_temperature']}",
                 f"Общее время: {furnace['elapsed']}",
+                f"{furnace.get('dtdt_line', '')}",
                 "",
             ])
         if include_mass:
@@ -6203,6 +6594,7 @@ class LabForgeApp(tk.Tk):
             marker_block_enabled = bool(self.summary_section_vars["markers"].get())
             dtg_enabled = bool(self.summary_section_vars["dtg"].get())
             extra_enabled = bool(self.summary_section_vars["extra"].get())
+            kinetics_enabled = bool(self.summary_section_vars["kinetics"].get())
             furnace_enabled = bool(self.summary_section_vars["furnace"].get())
             mass_enabled = bool(self.summary_section_vars["mass"].get())
         else:
@@ -6210,6 +6602,7 @@ class LabForgeApp(tk.Tk):
             marker_block_enabled = self.plotter.markers_enabled
             dtg_enabled = True
             extra_enabled = True
+            kinetics_enabled = True
             furnace_enabled = True
             mass_enabled = True
         summary = self.plotter.calculation_summary()
@@ -6240,9 +6633,9 @@ class LabForgeApp(tk.Tk):
                     "Сводка по скорости изменения массы и главным событиям на DTG-графике.",
                     [
                         ("Средний DTG", summary["mean_dtg"], "Среднее значение DTG по всей записи без привязки только к последней точке."),
-                        ("Главный пик DTG", summary["main_peak_dtg"], "Самый сильный по модулю пик DTG с указанием времени."),
-                        ("Число значимых пиков DTG", summary["dtg_peak_count"], "Количество основных DTG-пиков после фильтрации по силе и расстоянию по времени."),
-                        ("Список основных пиков DTG", summary["dtg_peak_list"], "Краткий перечень основных пиков DTG по времени и величине."),
+                        # [анализ пиков выключен]
+                        # [анализ пиков выключен]
+                        # [анализ пиков выключен]
                     ],
                 )
             )
@@ -6253,7 +6646,7 @@ class LabForgeApp(tk.Tk):
                     "Расчёты, которые показывают форму процесса поверх DTG и температурного профиля.",
                     [
                         ("Макс. DTG", summary["max_dtg"], "Пиковая скорость изменения массы."),
-                        ("Стадии", summary["stage_range"], "Найденный диапазон стадий процесса."),
+                        # [стадии выключены] ("Стадии", summary["stage_range"], "Найденный диапазон стадий процесса."),
                     ],
                 )
             )
@@ -6280,6 +6673,7 @@ class LabForgeApp(tk.Tk):
             ("Перегрев над стабильной зоной (инерция)", furnace["overheat_above_stable"], "Насколько камера или объект перелетели выше рабочей стабильной температуры."),
             ("Остывание до стабильности", furnace["cooldown_to_stable"], "Время от пика до стабильной зоны."),
             ("Стабильная температура", furnace["stable_temperature"], "Оценка рабочей стабильной зоны."),
+            ("Скорость нагрева dT/dt", furnace.get("dtdt_line", "--"), "Средняя, максимальная и установившаяся скорость изменения температуры камеры."),
             ("Минимум", furnace["minimum_temperature"], "Минимум по текущей сессии камеры."),
             ("Общее время", furnace["elapsed"], "Время процесса с начала нагрева."),
         ]
@@ -6295,6 +6689,10 @@ class LabForgeApp(tk.Tk):
             ("Время до минимума", mass["min_mass_delta"], "Интервал от начальной точки до минимума."),
         ]
         self._render_summary_sections(self.summary_analysis_tab, analysis_sections)
+        self._render_summary_sections(
+            self.summary_kinetics_tab,
+            self.plotter.kinetics_summary() if kinetics_enabled else [],
+        )
         self._render_summary_sections(
             self.summary_furnace_tab,
             [("Параметры печи", "Сводка нагрева и стабилизации камеры.", furnace_specs)] if furnace_enabled else [],
@@ -6313,6 +6711,7 @@ class LabForgeApp(tk.Tk):
             include_marker_block=marker_block_enabled,
             include_dtg=dtg_enabled,
             include_extra=extra_enabled,
+            include_kinetics=kinetics_enabled,
             include_furnace=furnace_enabled,
             include_mass=mass_enabled,
         )
@@ -6837,6 +7236,8 @@ class LabForgeApp(tk.Tk):
         time_format = getattr(self.config_data.app, "time_format", "absolute")
         self.logger.info(f"_refresh_table_timestamps: time_format={time_format}, _session_started_at={getattr(self, '_session_started_at', None)}, records={len(self.measurement_records)}")
 
+        if self._table_time_format_applied == time_format:
+            return
         for item_id in self.measurements_table.get_children():
             raw_timestamp = self._table_timestamp_map.get(item_id)
             if not raw_timestamp:
@@ -6849,6 +7250,7 @@ class LabForgeApp(tk.Tk):
             seconds_index = self.table_column_order.index("elapsed_seconds")
             values[seconds_index] = self._format_table_elapsed_seconds(raw_timestamp)
             self.measurements_table.item(item_id, values=values)
+        self._table_time_format_applied = time_format
 
     def _format_card_timestamp(self, raw_timestamp: str) -> str:
         dt = coerce_timestamp(raw_timestamp)
